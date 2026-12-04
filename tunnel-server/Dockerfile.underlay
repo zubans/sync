@@ -3,7 +3,7 @@ FROM golang:1.25 AS builder
 WORKDIR /src
 COPY cep/argon4 ./cep/argon4
 COPY cep/scripts/ensure-linux-deps.sh ./ensure-linux-deps.sh
-RUN bash ./ensure-linux-deps.sh
+RUN CEP_PROXY_ONLY=1 bash ./ensure-linux-deps.sh
 WORKDIR /src/cep/argon4
 RUN CGO_ENABLED=0 go build -trimpath -o /out/cep-cli ./cmd/cep-cli
 
