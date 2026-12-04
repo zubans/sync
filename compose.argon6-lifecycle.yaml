@@ -1,0 +1,21 @@
+# Дополнение к compose.argon6.yaml. CA не получает root.enc или node.json.
+services:
+  gateway:
+    command: ["-issuer-socket", "/run/argon6-ca/issuer.sock"]
+    volumes:
+      - ${ARGON6_STATE_DIR:-/home/user/argon6-state}/issuer-run:/run/argon6-ca
+  issuer:
+    image: sync-argon6-gateway:${ARGON6_REVISION:?Set ARGON6_REVISION to the Git commit}
+    entrypoint: ["/usr/local/bin/cep-ca-server"]
+    restart: unless-stopped
+    user: "${ARGON6_CA_UID:-1000}:${ARGON6_CA_GID:-1000}"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file: ${ARGON6_CA_ENV_FILE:?Set ARGON6_CA_ENV_FILE with ARGON_CA_PASSWORD}
+    volumes:
+      - ${ARGON6_STATE_DIR:-/home/user/argon6-state}/intermediate.enc:/var/lib/argon6-ca/intermediate.enc:ro
+      - ${ARGON6_STATE_DIR:-/home/user/argon6-state}/issuer-public:/var/lib/argon6:ro
+      - ${ARGON6_STATE_DIR:-/home/user/argon6-state}/issued:/var/lib/argon6-ca/issued
+      - ${ARGON6_STATE_DIR:-/home/user/argon6-state}/issuer-run:/run/argon6-ca

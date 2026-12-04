@@ -1,0 +1,95 @@
+package v6
+
+import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/elliptic"
+	"crypto/mlkem"
+	"crypto/rand"
+	"os"
+	"path/filepath"
+	"time"
+
+	"cep/argon4/cert"
+)
+
+// StageNodeRotation сохраняет стабильный ID узла для ограничений клиентов,
+// но создаёт новые X25519/ML-KEM ключи. Результат не активируется автоматически.
+func StageNodeRotation(dir string, b Bundle, a *cert.Authority, now time.Time) error {
+	next, e := RenewLeaf(a, b.Trust, b.Node, now, true)
+	if e != nil {
+		return e
+	}
+	x, e := ecdh.X25519().GenerateKey(rand.Reader)
+	if e != nil {
+		return e
+	}
+	kem, e := mlkem.GenerateKey768()
+	if e != nil {
+		return e
+	}
+	fresh := DiskIdentity{X25519: x.Bytes(), KEM: kem.Bytes()}
+	next.Public = append(x.PublicKey().Bytes(), kem.EncapsulationKey().Bytes()...)
+	next, e = a.Sign(next)
+	if e != nil {
+		return e
+	}
+	fresh.Certificate = next
+	b.Node = next
+	if e = b.Trust.VerifyLeaf(next, cert.Node, now); e != nil {
+		return e
+	}
+	if e = os.Mkdir(dir, 0700); e != nil {
+		return e
+	}
+	if e = WritePrivateJSON(filepath.Join(dir, "node.json"), fresh); e != nil {
+		return e
+	}
+	return WritePrivateJSON(filepath.Join(dir, "bundle.json"), b)
+}
+
+// InstallDeviceCertificate не принимает изменение ключа, ID или прав устройства.
+// Может применяться после ручного восстановления истёкшего сертификата.
+func InstallDeviceCertificate(path string, trust cert.Trust, next cert.Certificate, now time.Time) error {
+	var d DiskIdentity
+	if e := ReadPrivateJSON(path, &d); e != nil {
+		return e
+	}
+	if !sameSubject(next, d.Certificate) || next.NotAfter <= d.Certificate.NotAfter {
+		return ErrRenewal
+	}
+	if e := trust.VerifyLeaf(next, cert.Client, now); e != nil {
+		return e
+	}
+	device, e := d.DeviceIdentity()
+	if e != nil {
+		return e
+	}
+	if !bytes.Equal(elliptic.Marshal(elliptic.P256(), device.Signer.X, device.Signer.Y), next.Public) {
+		return ErrRenewal
+	}
+	d.Certificate = next
+	return ReplacePrivateJSON(path, d)
+}
+
+// InstallBundle проверяет новую привязку узла перед административным переключением.
+// Смена корня, ID узла или расширение его роли требует отдельного подключения.
+func InstallBundle(path string, next Bundle, now time.Time) error {
+	var old Bundle
+	if e := ReadPrivateJSON(path, &old); e != nil {
+		return e
+	}
+	if old.Trust.Root.ID != next.Trust.Root.ID || !bytes.Equal(old.Trust.Root.Public, next.Trust.Root.Public) || old.Node.ID != next.Node.ID || old.Node.Roles != next.Node.Roles || next.Node.NotAfter < old.Node.NotAfter || next.Trust.CRL.NotBefore < old.Trust.CRL.NotBefore {
+		return ErrRenewal
+	}
+	if e := next.Trust.VerifyLeaf(next.Node, cert.Node, now); e != nil {
+		return e
+	}
+	if e := next.Limits.Validate(); e != nil {
+		return e
+	}
+	if next.Cover < CoverTorrent || next.Cover > CoverVideo || next.MaxWire < 576 || next.MaxWire > 16384 {
+		return ErrRenewal
+	}
+	return ReplacePrivateJSON(path, next)
+}

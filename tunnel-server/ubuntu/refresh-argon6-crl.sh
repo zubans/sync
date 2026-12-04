@@ -13,4 +13,4 @@ gateway_image="$(docker inspect --format '{{.Image}}' "$gateway")"
 docker run --rm --network none --user "$(id -u):$(id -g)" \
     --env-file "$env_file" -v "$state_dir:/state" \
     --entrypoint /usr/local/bin/cep-ca "$gateway_image" \
-    -action refresh-crl -state /state
+    -action refresh-crl -state /state -publish /state/issuer-public

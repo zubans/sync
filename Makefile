@@ -284,8 +284,8 @@ vpn-argon4-test: ## Unit-тесты криптопротокола Argon4 Tunnel
 	docker run --rm -v "$(PWD):/src" -w /src/tunnel-server $(GO_IMAGE) go test -v ./...
 
 vpn-argon6-test: ## Проверить сертификаты, эпохи и Linux-шлюз v6 (локальный Go 1.25+)
-	cd cep/argon4 && go test -race ./cert ./v6 ./cmd/cep-ca ./cmd/argon6-lab
-	cd cep/argon4 && go vet ./cert ./v6 ./cmd/cep-ca ./cmd/argon6-lab
+	cd cep/argon4 && go test -race ./cert ./v6 ./cmd/cep-ca ./cmd/cep-ca-server ./cmd/argon6-lab
+	cd cep/argon4 && go vet ./cert ./v6 ./cmd/cep-ca ./cmd/cep-ca-server ./cmd/argon6-lab
 	cd tunnel-server && go test -race ./cmd/argon6-gateway ./cmd/argon6-client
 	cd tunnel-server && go vet ./cmd/argon6-gateway ./cmd/argon6-client
 

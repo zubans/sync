@@ -26,6 +26,7 @@ import (
 type addressConfig struct {
 	Address, Gateway string
 	MTU              int
+	Renewal          bool
 }
 type peer struct {
 	queue  chan []byte
@@ -146,7 +147,7 @@ func (g *gateway) latestTrust(dir string, pinned cert.Trust) (cert.Trust, error)
 	return b.Trust, nil
 }
 
-func (g *gateway) serve(ctx context.Context, c net.Conn, dir string, policy v6.HandshakePolicy, node v6.NodeIdentity, shape *shaping) {
+func (g *gateway) serve(ctx context.Context, c net.Conn, dir string, policy v6.HandshakePolicy, node v6.NodeIdentity, shape *shaping, issuerSocket string) {
 	defer c.Close()
 	trust, e := g.latestTrust(dir, policy.Trust)
 	if e != nil {
@@ -161,7 +162,7 @@ func (g *gateway) serve(ctx context.Context, c net.Conn, dir string, policy v6.H
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(addressConfig{Address: net.IP(p.ip[:]).String(), Gateway: fmt.Sprintf("%d.%d.%d.1", g.prefix[0], g.prefix[1], g.prefix[2]), MTU: 1200})
+		return json.Marshal(addressConfig{Address: net.IP(p.ip[:]).String(), Gateway: fmt.Sprintf("%d.%d.%d.1", g.prefix[0], g.prefix[1], g.prefix[2]), MTU: 1200, Renewal: issuerSocket != ""})
 	})
 	if p != nil {
 		defer g.release(p)
@@ -207,7 +208,11 @@ func (g *gateway) serve(ctx context.Context, c net.Conn, dir string, policy v6.H
 		_, e := g.tun.Write(packet)
 		return e
 	}
-	e = v6.RunStream(ctx, c, auth, p.queue, receive, validate, adaptive)
+	var control *v6.Control
+	if issuerSocket != "" {
+		control = v6.ServerRenewal(ctx, auth, func() (cert.Trust, error) { return g.latestTrust(dir, policy.Trust) }, node.Certificate, v6.UnixIssuerClient(issuerSocket))
+	}
+	e = v6.RunStream(ctx, c, auth, p.queue, receive, validate, adaptive, control)
 	log.Printf("v6 session closed: %v", e)
 }
 
@@ -219,6 +224,7 @@ func main() {
 	out := flag.String("out-interface", "eth0", "Выходной интерфейс NAT")
 	bootstrap := flag.Bool("bootstrap", false, "Создать новую PKI и завершиться")
 	shapeFile := flag.String("shaping", "", "JSON измеренных профилей; пусто — без адаптивного шейпера")
+	issuerSocket := flag.String("issuer-socket", "", "Unix-сокет сервиса продления; пусто — отключено")
 	flag.Parse()
 	password := os.Getenv("ARGON_MASTER_PASSWORD")
 	if password == "" {
@@ -288,7 +294,11 @@ func main() {
 		select {
 		case slots <- struct{}{}:
 			wg.Add(1)
-			go func() { defer wg.Done(); defer func() { <-slots }(); g.serve(ctx, c, *dir, policy, node, shape) }()
+			go func() {
+				defer wg.Done()
+				defer func() { <-slots }()
+				g.serve(ctx, c, *dir, policy, node, shape, *issuerSocket)
+			}()
 		default:
 			c.Close()
 		}
