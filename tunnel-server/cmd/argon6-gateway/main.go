@@ -28,9 +28,10 @@ type addressConfig struct {
 	MTU              int
 }
 type peer struct {
-	queue chan []byte
-	id    [16]byte
-	ip    [4]byte
+	queue  chan []byte
+	id     [16]byte
+	ip     [4]byte
+	active bool
 }
 type gateway struct {
 	mu       sync.Mutex
@@ -56,18 +57,32 @@ func (g *gateway) reserve(id [16]byte) (*peer, error) {
 		if g.peers[ip] == nil {
 			p := &peer{queue: make(chan []byte, 256), id: id, ip: ip}
 			g.peers[ip] = p
-			g.ids[id] = true
 			return p, nil
 		}
 	}
 	return nil, errors.New("пул адресов исчерпан")
 }
 
+// Идентификатор блокируется только после Finished: повтор записанного Hello
+// не должен вытеснять ещё не подключившееся настоящее устройство.
+func (g *gateway) activate(p *peer) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ids[p.id] {
+		return errors.New("устройство уже подключено")
+	}
+	p.active = true
+	g.ids[p.id] = true
+	return nil
+}
+
 func (g *gateway) release(p *peer) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.peers, p.ip)
-	delete(g.ids, p.id)
+	if p.active {
+		delete(g.ids, p.id)
+	}
 }
 
 func ipv4(packet []byte) bool {
@@ -88,7 +103,7 @@ func (g *gateway) route() error {
 		copy(dst[:], buf[16:20])
 		g.mu.Lock()
 		p := g.peers[dst]
-		if p != nil {
+		if p != nil && p.active {
 			select {
 			case p.queue <- append([]byte(nil), buf[:n]...):
 			default:
@@ -153,6 +168,11 @@ func (g *gateway) serve(ctx context.Context, c net.Conn, dir string, policy v6.H
 	}
 	if e != nil {
 		log.Printf("v6 handshake rejected: %v", e)
+		return
+	}
+	if e = g.activate(p); e != nil {
+		auth.Endpoint.Close()
+		log.Printf("v6 activation rejected: %v", e)
 		return
 	}
 	var adaptive *v6.AdaptiveSender

@@ -12,6 +12,9 @@ func TestAddressPoolRejectsDuplicateAndReleases(t *testing.T) {
 	if p.ip != [4]byte{10, 46, 0, 2} {
 		t.Fatal("wrong allocation")
 	}
+	if e = g.activate(p); e != nil {
+		t.Fatal(e)
+	}
 	if _, e = g.reserve(id); e == nil {
 		t.Fatal("duplicate accepted")
 	}
@@ -19,6 +22,27 @@ func TestAddressPoolRejectsDuplicateAndReleases(t *testing.T) {
 	if _, e = g.reserve(id); e != nil {
 		t.Fatal(e)
 	}
+}
+
+func TestPendingReplayDoesNotReserveDeviceIdentity(t *testing.T) {
+	g := &gateway{peers: map[[4]byte]*peer{}, ids: map[[16]byte]bool{}}
+	id := [16]byte{1}
+	replay, e := g.reserve(id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	real, e := g.reserve(id)
+	if e != nil {
+		t.Fatal("pending replay blocked device", e)
+	}
+	if e = g.activate(real); e != nil {
+		t.Fatal(e)
+	}
+	g.release(replay)
+	if !g.ids[id] {
+		t.Fatal("replay release removed active identity")
+	}
+	g.release(real)
 }
 
 func TestIPv4RejectsMalformedLengths(t *testing.T) {

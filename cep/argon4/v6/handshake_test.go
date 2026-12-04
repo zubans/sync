@@ -148,3 +148,27 @@ func TestExpiredCRLFailsClosed(t *testing.T) {
 		t.Fatal("expired CRL accepted")
 	}
 }
+
+func TestHandshakeRejectsWrongPasswordFactor(t *testing.T) {
+	p, node, device, _ := identities(t)
+	wrong := p
+	wrong.PasswordKey[0] ^= 1
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	done := make(chan error, 1)
+	go func() {
+		defer a.Close()
+		_, e := ServerHandshake(a, p, node, func(cert.Certificate) ([]byte, error) {
+			t.Error("unauthenticated configuration allocation")
+			return nil, nil
+		})
+		done <- e
+	}()
+	if _, e := ClientHandshake(b, wrong, device); e == nil {
+		t.Fatal("wrong password accepted")
+	}
+	if e := <-done; e == nil {
+		t.Fatal("server accepted wrong password")
+	}
+}
