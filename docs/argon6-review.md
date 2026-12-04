@@ -52,3 +52,11 @@ flowchart LR
     R -. "связность не подтверждена" .-> G["94.103.9.172<br/>SSH недоступен<br/>состояние gateway не проверено"]
     G -. "целевой выход" .-> I["Интернет"]
 ```
+
+## Git deployment verification - 2026-12-04
+
+This update supersedes the earlier SSH-unavailable status. Direct SSH to user@94.103.9.172 works; repeated ProxyJump attempts still timed out during banner exchange. Inter-node UDP was not remeasured.
+
+As requested, delivery uses Git only. Branch codex/argon6-epochs-20261204 was cloned to /home/user/sync-argon6-src on the gateway; source commit 060a56079ff5452f48ee2c5bc1672143f7b7ee0b was verified. The CLI was built there using the golang:1.25 container (image digest sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80). The binary is /home/user/sync-argon6-src/dist/argon6-lab. A previously transferred .upload file was not used.
+
+All three UDP loopback selftests passed: epoch 2, bidirectional round trip, 11 datagrams per cover, maximum wire sizes 576/576/564 bytes. These tests use random fixtures and do not exercise certificate authentication. The production container sync-gateway-gateway-1 remains running on sync-argon4-gateway:20261202 with RestartCount=0. Production v6 rollout remains blocked by missing certificate handshake and VPN integration.
