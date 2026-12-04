@@ -7,7 +7,8 @@ WORKDIR /src/tunnel-server
 RUN CGO_ENABLED=0 go build -trimpath -o /out/argon6-gateway ./cmd/argon6-gateway \
     && CGO_ENABLED=0 go build -trimpath -o /out/argon6-client ./cmd/argon6-client
 WORKDIR /src/cep/argon4
-RUN CGO_ENABLED=0 go build -trimpath -o /out/cep-ca ./cmd/cep-ca
+RUN CGO_ENABLED=0 go build -trimpath -o /out/cep-ca ./cmd/cep-ca \
+    && CGO_ENABLED=0 go build -trimpath -o /out/cep-ca-server ./cmd/cep-ca-server
 
 FROM ubuntu:24.04
 RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables ca-certificates \
@@ -15,4 +16,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptabl
 COPY --from=builder /out/argon6-gateway /usr/local/bin/argon6-gateway
 COPY --from=builder /out/argon6-client /usr/local/bin/argon6-client
 COPY --from=builder /out/cep-ca /usr/local/bin/cep-ca
+COPY --from=builder /out/cep-ca-server /usr/local/bin/cep-ca-server
 ENTRYPOINT ["/usr/local/bin/argon6-gateway"]

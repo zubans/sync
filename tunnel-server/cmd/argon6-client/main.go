@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"cep/argon4/cert"
 	"cep/argon4/v6"
 	"github.com/example/contactsync/tunnel-server/internal/tunnel"
 )
@@ -25,6 +26,7 @@ import (
 type addressConfig struct {
 	Address, Gateway string
 	MTU              int
+	Renewal          bool
 }
 
 func checksum(p []byte) uint16 {
@@ -127,12 +129,16 @@ func main() {
 	cover := flag.Int("cover", 0, "Оболочка: 1 torrent, 2 Minecraft, 3 video; 0 из bundle")
 	tunName := flag.String("tun", "argon6c", "Клиентский TUN")
 	route := flag.String("route", "", "CIDR для маршрутизации через туннель; пусто — без изменения маршрутов")
+	installCertificate := flag.String("install-certificate", "", "Установить восстановленный сертификат и завершиться")
+	exportCertificate := flag.String("export-certificate", "", "Экспортировать только публичный сертификат и завершиться")
+	installBundle := flag.String("install-bundle", "", "Проверить и установить bundle ротации узла; завершиться")
+	renewOnly := flag.Bool("renew-only", false, "Обновить сертификат/CRL через v6 без TUN и завершиться")
 	flag.Parse()
-	if *server == "" {
+	if *server == "" && *installCertificate == "" && *exportCertificate == "" && *installBundle == "" {
 		log.Fatal("требуется -server")
 	}
 	password := os.Getenv("ARGON_MASTER_PASSWORD")
-	if password == "" {
+	if password == "" && *installCertificate == "" && *exportCertificate == "" && *installBundle == "" {
 		log.Fatal("требуется ARGON_MASTER_PASSWORD")
 	}
 	var b v6.Bundle
@@ -140,8 +146,34 @@ func main() {
 	if e := v6.ReadPrivateJSON(filepath.Join(*dir, "bundle.json"), &b); e != nil {
 		log.Fatal(e)
 	}
+	if *installBundle != "" {
+		var next v6.Bundle
+		if e := v6.ReadPrivateJSON(*installBundle, &next); e != nil {
+			log.Fatal(e)
+		}
+		if e := v6.InstallBundle(filepath.Join(*dir, "bundle.json"), next, time.Now()); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
 	if e := v6.ReadPrivateJSON(filepath.Join(*dir, *identity), &d); e != nil {
 		log.Fatal(e)
+	}
+	if *exportCertificate != "" {
+		if e := v6.WritePrivateJSON(*exportCertificate, d.Certificate); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
+	if *installCertificate != "" {
+		var next cert.Certificate
+		if e := v6.ReadPrivateJSON(*installCertificate, &next); e != nil {
+			log.Fatal(e)
+		}
+		if e := v6.InstallDeviceCertificate(filepath.Join(*dir, *identity), b.Trust, next, time.Now()); e != nil {
+			log.Fatal(e)
+		}
+		return
 	}
 	device, e := d.DeviceIdentity()
 	if e != nil {
@@ -169,6 +201,58 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	var control *v6.Control
+	renewalSaved := make(chan struct{}, 1)
+	if cfg.Renewal {
+		renewal := &v6.ClientRenewal{Device: device, Trust: b.Trust, Binding: auth.Binding, Persist: func(next cert.Certificate, trust cert.Trust) error {
+			updated := b
+			updated.Trust = trust
+			if e := v6.ReplacePrivateJSON(filepath.Join(*dir, "bundle.json"), updated); e != nil {
+				return e
+			}
+			current := d
+			current.Certificate = next
+			if e := v6.ReplacePrivateJSON(filepath.Join(*dir, *identity), current); e != nil {
+				log.Print("сертификат не записан; обновление будет повторено")
+				return e
+			}
+			b = updated
+			d = current
+			select {
+			case renewalSaved <- struct{}{}:
+			default:
+			}
+			return nil
+		}}
+		renewal.Notify = func(message string) { log.Print(message) }
+		control = renewal.Control()
+	}
+
+	if *renewOnly {
+		if !cfg.Renewal {
+			log.Fatal("шлюз не поддерживает продление")
+		}
+		renewalCtx, stop := context.WithTimeout(ctx, 2*time.Minute)
+		defer stop()
+		done := make(chan error, 1)
+		go func() {
+			done <- v6.RunStream(renewalCtx, c, auth, make(chan []byte), func([]byte) error { return nil }, nil, nil, control)
+		}()
+		select {
+		case <-renewalSaved:
+			stop()
+			c.Close()
+			<-done
+			log.Print("сертификат и CRL проверены и атомарно сохранены")
+			return
+		case e := <-done:
+			log.Fatalf("обновление не завершено: %v", e)
+		case <-renewalCtx.Done():
+			c.Close()
+			<-done
+			log.Fatal(renewalCtx.Err())
+		}
+	}
 	if *target != "" {
 		if e = probe(ctx, c, auth, cfg, *target); e != nil {
 			log.Fatal(e)
@@ -210,7 +294,7 @@ func main() {
 		}
 	}()
 	log.Printf("v6 client ready address=%s cover=%s", cfg.Address, p.Cover)
-	e = v6.RunStream(ctx, c, auth, out, func(packet []byte) error { _, e := dev.Write(packet); return e }, nil, nil)
+	e = v6.RunStream(ctx, c, auth, out, func(packet []byte) error { _, e := dev.Write(packet); return e }, nil, nil, control)
 	if e != nil && !errors.Is(e, context.Canceled) {
 		log.Print(e)
 	}
