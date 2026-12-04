@@ -41,6 +41,7 @@ BACKUP = $(COMPOSE) --profile backup run --rm -T $(if $(FROM),-e BACKUP_FROM=$(F
 	news-emb-compare news-tune news-digest news-digest-prev market-impact market-advice \
 	ai-status ai-add ai-login ai-check ai-toggle ai-remove agy-login \
 	vpn-up vpn-down vpn-argon4-up vpn-argon4-test vpn-argon4-e2e vpn-argon4-ubuntu \
+	vpn-argon6-test vpn-argon6-lab \
 	vpn-ocserv-up vpn-ocserv-down vpn-ocserv-logs vpn-ocserv-status vpn-ocserv-ip vpn-ocserv-add-user vpn-ocserv-rm-user \
 	vpn-cep-linux vpn-cep-linux-test vpn-cep-linux-inst vpn-cep-linux-cfg \
 	vpn-cep-linux-start vpn-cep-linux-stop vpn-cep-linux-restart vpn-cep-linux-stat vpn-cep-linux-logs \
@@ -281,6 +282,13 @@ vpn-argon4-up: init ## Запустить только сервер Argon4 UDP T
 
 vpn-argon4-test: ## Unit-тесты криптопротокола Argon4 Tunnel (tunnel-server) в Docker
 	docker run --rm -v "$(PWD)/tunnel-server:/src" -w /src $(GO_IMAGE) go test -v ./...
+
+vpn-argon6-test: ## Проверить экспериментальные эпохи и оболочки v6 (локальный Go 1.25+)
+	cd cep/argon4 && go test -race ./v6 ./cmd/argon6-lab
+	cd cep/argon4 && go vet ./v6 ./cmd/argon6-lab
+
+vpn-argon6-lab: ## Проверить экспериментальный слой v6 по UDP на loopback (без VPN/сертификатов)
+	cd cep/argon4 && go run ./cmd/argon6-lab selftest
 
 vpn-argon4-e2e: ## E2E-тест Argon4 Tunnel (TUN + NAT -> app:80) в Docker
 	@PASS=$$(grep -s '^ARGON_MASTER_PASSWORD=' .env | cut -d= -f2); \
