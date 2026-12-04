@@ -1,0 +1,16 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: tunnel-server/Dockerfile.v6
+    image: sync-argon6-gateway:${ARGON6_REVISION:?Set ARGON6_REVISION to the Git commit}
+    restart: unless-stopped
+    env_file: ${ARGON6_ENV_FILE:-/home/user/sync-gateway/gateway.env}
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    ports: ["51820:51820/tcp"]
+    volumes:
+      - ${ARGON6_STATE_DIR:-/home/user/argon6-state}/runtime:/var/lib/argon6:ro
+    stop_grace_period: 20s
