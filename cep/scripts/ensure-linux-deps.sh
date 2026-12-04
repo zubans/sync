@@ -10,6 +10,7 @@ PREFIX="${CEP_INSTALL_PREFIX:-/usr/local/bin}"
 SING_BOX_VERSION="${SING_BOX_VERSION:-1.14.3}"
 XRAY_VERSION="${XRAY_VERSION:-26.3.27}"
 UPDATE_TOOLS="${CEP_UPDATE_TOOLS:-0}"
+PROXY_ONLY="${CEP_PROXY_ONLY:-0}"
 workdir=""
 
 cleanup() {
@@ -33,9 +34,11 @@ run_root() {
 packages=()
 command -v go >/dev/null 2>&1 || packages+=(golang-go)
 command -v ip >/dev/null 2>&1 || packages+=(iproute2)
-command -v openconnect >/dev/null 2>&1 || packages+=(openconnect)
-command -v openvpn >/dev/null 2>&1 || packages+=(openvpn)
-command -v resolvectl >/dev/null 2>&1 || packages+=(systemd)
+if [[ "$PROXY_ONLY" != "1" ]]; then
+    command -v openconnect >/dev/null 2>&1 || packages+=(openconnect)
+    command -v openvpn >/dev/null 2>&1 || packages+=(openvpn)
+    command -v resolvectl >/dev/null 2>&1 || packages+=(systemd)
+fi
 if ! command -v xray >/dev/null 2>&1 || [[ "${UPDATE_TOOLS}" == "1" ]]; then
     command -v curl >/dev/null 2>&1 || packages+=(curl)
     command -v unzip >/dev/null 2>&1 || packages+=(unzip)
@@ -107,7 +110,11 @@ if ! command -v xray >/dev/null 2>&1 || [[ "${UPDATE_TOOLS}" == "1" ]]; then
     install_xray
 fi
 
-for tool in ip resolvectl openconnect openvpn sing-box xray; do
+tools=(ip sing-box xray)
+if [[ "$PROXY_ONLY" != "1" ]]; then
+    tools+=(resolvectl openconnect openvpn)
+fi
+for tool in "${tools[@]}"; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         echo "После установки не найден ${tool}; проверьте PATH=${PATH}" >&2
         exit 1

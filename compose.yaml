@@ -152,7 +152,8 @@ services:
   # Блок «VPN и шифрование» (`--profile vpn`): сервер Argon4 UDP Tunnel и OpenConnect (ocserv).
   tunnel:
     build:
-      context: ./tunnel-server
+      context: .
+      dockerfile: tunnel-server/Dockerfile
     profiles: [vpn]
     cap_add:
       - NET_ADMIN

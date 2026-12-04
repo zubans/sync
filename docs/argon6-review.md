@@ -1,5 +1,7 @@
 # Argon4: ревью, кодстайл и готовность раскатки — 04.12.2026
 
+> Актуализация 04.12.2026: сертификатный Linux TCP/v6 шлюз реализован и проверен на связке .175 → штатный CEP/VLESS → .9. Текущее состояние и схема: [argon6-gateway.md](argon6-gateway.md). Утверждения ниже об отсутствии handshake и блокировке раскатки описывают предыдущий этап. Адаптивный шейпинг без реального корпуса остаётся выключенным.
+
 ## Область проверки
 
 Новый пакет `cep/argon4/v6`, лабораторный CLI, команды Makefile и документация. Остальные незавершённые изменения рабочего пространства в проверяемую поставку не входят. Проверка инженерная; это не независимый криптографический аудит или доказательство безопасности.
@@ -60,3 +62,11 @@ This update supersedes the earlier SSH-unavailable status. Direct SSH to user@94
 As requested, delivery uses Git only. Branch codex/argon6-epochs-20261204 was cloned to /home/user/sync-argon6-src on the gateway; source commit 060a56079ff5452f48ee2c5bc1672143f7b7ee0b was verified. The CLI was built there using the golang:1.25 container (image digest sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80). The binary is /home/user/sync-argon6-src/dist/argon6-lab. A previously transferred .upload file was not used.
 
 All three UDP loopback selftests passed: epoch 2, bidirectional round trip, 11 datagrams per cover, maximum wire sizes 576/576/564 bytes. These tests use random fixtures and do not exercise certificate authentication. The production container sync-gateway-gateway-1 remains running on sync-argon4-gateway:20261202 with RestartCount=0. Production v6 rollout remains blocked by missing certificate handshake and VPN integration.
+
+## Ревью интеграции Linux v6 и VLESS
+
+- Исправлено резервирование удостоверения до client Finished: адрес резервируется отдельно, а активная маршрутизация и запрет второго подключения включаются только после доказательства владения итоговым секретом. Replay Hello больше не блокирует устройство. Регрессионный тест проверяет активацию пула.
+- CA-ключи отделены от runtime mount шлюза. CRL проверяется и обновляется атомарно; просрочка закрывает доступ.
+- VLESS использует штатный cep-cli и профили Sync. Режим CEP_PROXY_ONLY пропускает ненужные OpenVPN/OpenConnect/resolvectl зависимости; обычный режим не изменён.
+- Пройдены race/vet v6, cert, CA, lab, gateway/client; полный race tunnel-server и cep-cli; fuzz парсера сертификатов 117801 исполнение без найденного сбоя. Все три cover прошли сквозной ICMP/epoch2 через VLESS; перезапуски underlay и gateway проверены отдельно.
+- Ограничения: TCP/IPv4 Linux, ручное обслуживание сертификатов, нет независимого криптоаудита и измеренного корпуса новых оболочек. Android/macOS/admin и эффективность DPI этим ревью не подтверждены.

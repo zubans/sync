@@ -1,0 +1,15 @@
+services:
+  underlay:
+    build:
+      context: .
+      dockerfile: tunnel-server/Dockerfile.underlay
+    image: sync-argon6-underlay:${ARGON6_REVISION:?Set ARGON6_REVISION to the Git commit}
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    ports: ["127.0.0.1:51821:51821/tcp"]
+    volumes:
+      - /root/argon6-underlay/profiles.json:/config/profiles.json:ro
+    tmpfs:
+      - /run:mode=0700
+    stop_grace_period: 20s

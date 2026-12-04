@@ -281,11 +281,13 @@ vpn-argon4-up: init ## Запустить только сервер Argon4 UDP T
 	$(COMPOSE) --profile vpn up -d --build tunnel
 
 vpn-argon4-test: ## Unit-тесты криптопротокола Argon4 Tunnel (tunnel-server) в Docker
-	docker run --rm -v "$(PWD)/tunnel-server:/src" -w /src $(GO_IMAGE) go test -v ./...
+	docker run --rm -v "$(PWD):/src" -w /src/tunnel-server $(GO_IMAGE) go test -v ./...
 
-vpn-argon6-test: ## Проверить экспериментальные эпохи и оболочки v6 (локальный Go 1.25+)
-	cd cep/argon4 && go test -race ./v6 ./cmd/argon6-lab
-	cd cep/argon4 && go vet ./v6 ./cmd/argon6-lab
+vpn-argon6-test: ## Проверить сертификаты, эпохи и Linux-шлюз v6 (локальный Go 1.25+)
+	cd cep/argon4 && go test -race ./cert ./v6 ./cmd/cep-ca ./cmd/cep-ca-server ./cmd/argon6-lab
+	cd cep/argon4 && go vet ./cert ./v6 ./cmd/cep-ca ./cmd/cep-ca-server ./cmd/argon6-lab
+	cd tunnel-server && go test -race ./cmd/argon6-gateway ./cmd/argon6-client
+	cd tunnel-server && go vet ./cmd/argon6-gateway ./cmd/argon6-client
 
 vpn-argon6-lab: ## Проверить экспериментальный слой v6 по UDP на loopback (без VPN/сертификатов)
 	cd cep/argon4 && go run ./cmd/argon6-lab selftest
