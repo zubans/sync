@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -14,6 +15,8 @@ type Store struct {
 }
 
 type Profile struct {
+	ArgonState                     string `json:"argonState,omitempty"`
+	ArgonIdentity                  string `json:"argonIdentity,omitempty"`
 	ID                             string `json:"id"`
 	Name                           string `json:"name"`
 	Proto                          string `json:"proto"`
@@ -62,7 +65,7 @@ type Plan struct {
 }
 
 var supportedProtocols = map[string]bool{
-	"argon4": true, "transit": true, "vless": true, "hysteria2": true, "hysteria": true,
+	"argon6": true, "argon4": true, "transit": true, "vless": true, "hysteria2": true, "hysteria": true,
 	"openconnect": true, "openvpn": true,
 }
 
@@ -129,7 +132,20 @@ func validatePlan(plan *Plan) error {
 	if len(plan.Hops) == 0 {
 		return fmt.Errorf("в цепочке нет ни одного узла")
 	}
+	for i := range plan.Hops {
+		if plan.Hops[i].Proto == "argon4" && plan.Hops[i].ArgonProtocolVersion == 6 {
+			plan.Hops[i].Proto = "argon6"
+		}
+	}
 	for i, hop := range plan.Hops {
+		if hop.Proto == "argon6" {
+			if i != len(plan.Hops)-1 || hop.UseArgon || hop.Password == "" || !filepath.IsAbs(hop.ArgonState) || !plan.BlockIPv6 {
+				return fmt.Errorf("v6 требует конечный узел, пароль, абсолютный argonState и blockIPv6=true")
+			}
+			if hop.ArgonIdentity != "" && (filepath.Base(hop.ArgonIdentity) != hop.ArgonIdentity || hop.ArgonIdentity == "." || hop.ArgonIdentity == "..") {
+				return fmt.Errorf("argonIdentity должен быть именем файла внутри argonState")
+			}
+		}
 		if !supportedProtocols[hop.Proto] {
 			return fmt.Errorf("«%s»: протокол %s пока не поддерживается в Linux CLI", hop.Name, hop.Proto)
 		}
@@ -167,7 +183,7 @@ func validatePlan(plan *Plan) error {
 					return fmt.Errorf("«%s»: слепой транзитный шлюз не поддерживает поведенческие профили Argon4", hop.Name)
 				}
 				next := plan.Hops[i+1]
-				if next.Proto != "argon4" && !next.UseArgon && next.Proto != "transit" {
+				if next.Proto != "argon4" && next.Proto != "argon6" && !next.UseArgon && next.Proto != "transit" {
 					return fmt.Errorf("«%s»: для транзитного шлюза без пароля следующий узел должен использовать Argon4", hop.Name)
 				}
 			} else if hop.ArgonBehaviorProfile == "video-call" {

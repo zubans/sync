@@ -376,12 +376,12 @@ func (w *wizard) chooseChain(store *Store) (*Chain, error) {
 }
 
 func (w *wizard) promptProfile(position int) (*Profile, error) {
-	w.printf("\nТип узла %d:\n1. Argon4\n2. VLESS\n3. Hysteria 2\n4. Hysteria v1\n5. OpenConnect\n6. OpenVPN\n7. Транзитный шлюз\n0. Назад\n", position)
-	choice, err := w.choice("Выбор: ", 7)
+	w.printf("\nТип узла %d:\n1. Argon4\n2. VLESS\n3. Hysteria 2\n4. Hysteria v1\n5. OpenConnect\n6. OpenVPN\n7. Транзитный шлюз\n8. Argon v6 (сертификат)\n0. Назад\n", position)
+	choice, err := w.choice("Выбор: ", 8)
 	if err != nil || choice == 0 {
 		return nil, err
 	}
-	protocols := []string{"", "argon4", "vless", "hysteria2", "hysteria", "openconnect", "openvpn", "transit"}
+	protocols := []string{"", "argon4", "vless", "hysteria2", "hysteria", "openconnect", "openvpn", "transit", "argon6"}
 	profile := &Profile{Proto: protocols[choice]}
 	profile.ID, err = newUUID()
 	if err != nil {
@@ -393,6 +393,24 @@ func (w *wizard) promptProfile(position int) (*Profile, error) {
 	}
 
 	switch profile.Proto {
+	case "argon6":
+		profile.Server, err = w.ask("Адрес шлюза или слепого транзита host:port: ")
+		if err != nil {
+			return nil, err
+		}
+		profile.Password, err = w.secret("Мастер-пароль: ")
+		if err != nil {
+			return nil, err
+		}
+		profile.ArgonState, err = w.ask("Абсолютный путь к клиентскому состоянию: ")
+		if err != nil {
+			return nil, err
+		}
+		profile.ArgonIdentity, err = w.askDefault("Файл удостоверения: ", "device.json")
+		if err != nil {
+			return nil, err
+		}
+
 	case "argon4":
 		if err := w.fillArgon(profile); err != nil {
 			return nil, err
@@ -414,7 +432,7 @@ func (w *wizard) promptProfile(position int) (*Profile, error) {
 			return nil, err
 		}
 	}
-	if profile.Proto != "argon4" && profile.Proto != "transit" {
+	if profile.Proto != "argon4" && profile.Proto != "argon6" && profile.Proto != "transit" {
 		for {
 			profile.Routes, err = w.ask("Сети через этот узел, через запятую (необязательно): ")
 			if err != nil {
@@ -444,7 +462,7 @@ func (w *wizard) promptProfile(position int) (*Profile, error) {
 	if profile.Proto == "transit" {
 		hops = append(hops, Profile{ID: "probe", Name: "probe", Proto: "argon4", Server: "127.0.0.1:51820", Password: "probe"})
 	}
-	plan := &Plan{ChainName: "Проверка узла", Hops: hops, DNS: []string{"1.1.1.1"}}
+	plan := &Plan{ChainName: "Проверка узла", Hops: hops, BlockIPv6: true, DNS: []string{"1.1.1.1"}}
 	if err := validatePlan(plan); err != nil {
 		return nil, fmt.Errorf("узел не сохранён: %w", err)
 	}

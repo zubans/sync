@@ -2,8 +2,10 @@ package main
 
 import (
 	"cep/argon4"
+	"cep/argon4/v6"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -15,11 +17,21 @@ import (
 	"time"
 )
 
+type hopCheckpoint struct {
+	previous                      string
+	relay                         *transitEndpoint
+	redirect, budget, hosts, nets int
+}
 type Engine struct {
-	plan       *Plan
-	runDir     string
-	privateDir string
-	ctx        context.Context
+	original           defaultRoute
+	checkpoints        []hopCheckpoint
+	resume, currentHop int
+	serverIPs          [][]string
+	guard              *networkGuard
+	plan               *Plan
+	runDir             string
+	privateDir         string
+	ctx                context.Context
 
 	processes   [][]*childProcess
 	hostRoutes  []string
@@ -67,22 +79,75 @@ func (e *Engine) log(format string, args ...any) {
 
 func (e *Engine) Run(ctx context.Context) error {
 	e.ctx = ctx
+	if err := validatePlan(e.plan); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(e.runDir, 0o700); err != nil {
 		return fmt.Errorf("создание каталога запуска: %w", err)
 	}
 	if err := os.Chmod(e.runDir, 0o700); err != nil {
 		return fmt.Errorf("защита каталога запуска: %w", err)
 	}
+	unlock, err := v6.LockState(e.runDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	_ = os.RemoveAll(e.privateDir)
 	if err := os.Mkdir(e.privateDir, 0o700); err != nil {
 		return fmt.Errorf("создание защищённого каталога: %w", err)
 	}
-	defer e.teardown()
-	if err := e.connect(); err != nil {
+	if !hasV6(e.plan) {
+		defer e.teardown()
+		if err := e.connect(); err != nil {
+			return err
+		}
+		return e.supervise()
+	}
+	if err := e.preflight(); err != nil {
 		return err
 	}
-	e.log("цепочка поднята; для остановки нажмите Ctrl-C")
-	return e.supervise()
+	e.serverIPs = make([][]string, len(e.plan.Hops))
+	for i, hop := range e.plan.Hops {
+		ep, _ := endpointFor(hop)
+		ips, err := resolveIPv4(ep.Host)
+		if err != nil {
+			return err
+		}
+		e.serverIPs[i] = ips
+	}
+	guard, err := newNetworkGuard(e.plan, e.serverIPs, e.runDir)
+	if err != nil {
+		return err
+	}
+	e.guard = guard
+	if err = guard.install(); err != nil {
+		return err
+	}
+	defer guard.remove()
+	defer e.teardown()
+	e.checkpoints = make([]hopCheckpoint, len(e.plan.Hops))
+	err = v6.Reconnect(ctx, func(context.Context) error {
+		e.currentHop = e.resume
+		err := e.connect()
+		if err == nil {
+			err = e.supervise()
+		}
+		if err != nil {
+			e.cleanupSuffix(e.currentHop)
+		}
+		return classifyChildError(err)
+	}, func(err error, delay time.Duration) {
+		e.log("цепочка прервана: %v; повтор через %s; прямой выход заблокирован", err, delay)
+	})
+	if v6.IsPermanent(err) {
+		e.log("восстановление остановлено: %v; блокировка выхода действует до Ctrl-C", err)
+		<-ctx.Done()
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 func (e *Engine) preflight() error {
@@ -97,6 +162,8 @@ func (e *Engine) preflight() error {
 	for _, hop := range e.plan.Hops {
 		tools := []string{}
 		switch hop.Proto {
+		case "argon6":
+			tools = append(tools, "argon6-client", "iptables", "ip6tables")
 		case "argon4":
 			tools = append(tools, "cep-argon4")
 		case "transit":
@@ -166,23 +233,48 @@ func (e *Engine) connect() error {
 	if err != nil {
 		return err
 	}
+	if e.resume > 0 && original != e.original {
+		e.cleanupSuffix(0)
+	}
+	e.original = original
 	e.log("исходный маршрут: %s через %s", original.Gateway, original.Interface)
 
-	serverIPs := make([][]string, len(e.plan.Hops))
-	for i, hop := range e.plan.Hops {
-		endpoint, _ := endpointFor(hop)
-		serverIPs[i], err = resolveIPv4(endpoint.Host)
-		if err != nil {
-			return fmt.Errorf("«%s»: %w", hop.Name, err)
+	serverIPs := e.serverIPs
+	if serverIPs == nil {
+		serverIPs = make([][]string, len(e.plan.Hops))
+		for i, hop := range e.plan.Hops {
+			endpoint, _ := endpointFor(hop)
+			serverIPs[i], err = resolveIPv4(endpoint.Host)
+			if err != nil {
+				return err
+			}
 		}
-		e.log("%s: %s → %s", hop.Name, endpoint.Host, strings.Join(serverIPs[i], ", "))
+	}
+	if e.guard != nil {
+		if err = e.guard.setPhysicalInterface(original.Interface); err != nil {
+			return err
+		}
 	}
 
 	previousInterface := ""
 	var blindRelay *transitEndpoint
 	pendingRedirect := 0
 	nestedUDPBudget := 0
+	if e.resume > 0 {
+		cp := e.checkpoints[e.resume]
+		previousInterface = cp.previous
+		blindRelay = cp.relay
+		pendingRedirect = cp.redirect
+		nestedUDPBudget = cp.budget
+	}
 	for i, hop := range e.plan.Hops {
+		if i < e.resume {
+			continue
+		}
+		e.currentHop = i
+		if e.checkpoints != nil {
+			e.checkpoints[i] = hopCheckpoint{previous: previousInterface, relay: blindRelay, redirect: pendingRedirect, budget: nestedUDPBudget, hosts: len(e.hostRoutes), nets: len(e.netRoutes)}
+		}
 		if err := e.ctx.Err(); err != nil {
 			return err
 		}
@@ -381,6 +473,8 @@ func (e *Engine) startHop(index int, profile Profile, ip string, portOverride in
 		return e.startOpenConnect(index, profile, ip, portOverride)
 	case "openvpn":
 		return e.startOpenVPN(index, profile, ip, portOverride)
+	case "argon6":
+		return e.startArgon6(index, profile, ip, portOverride)
 	case "argon4":
 		ready, err := e.startArgon(index, profile, ip, portOverride, false, "", "", "", "")
 		return ready.Interface, ready.Address, err
@@ -715,7 +809,7 @@ func (e *Engine) routeInner(index int, profile Profile, interfaceName string) {
 	case "openvpn":
 		data, _ := os.ReadFile(filepath.Join(e.runDir, fmt.Sprintf("hop%d.log", index+1)))
 		inner = parseOpenVPNInner(string(data), profile.Config)
-	case "argon4":
+	case "argon4", "argon6":
 		for _, value := range e.argonRoutes[index] {
 			route, err := normalizeRoute(value, true)
 			if err == nil && route != "" {
@@ -854,9 +948,12 @@ func (e *Engine) wait(index int, what string, timeout time.Duration, probe func(
 			return nil
 		}
 		if index < len(e.processes) {
-			for _, process := range e.processes[index] {
-				if err, exited := process.exitError(); exited {
-					return fmt.Errorf("%s: %w; %s", what, err, e.logTail(index))
+			for hop := 0; hop <= index; hop++ {
+				for _, process := range e.processes[hop] {
+					if err, exited := process.exitError(); exited {
+						e.currentHop = hop
+						return fmt.Errorf("%s: %w; %s", what, err, e.logTail(hop))
+					}
 				}
 			}
 		}
@@ -885,9 +982,17 @@ func (e *Engine) supervise() error {
 			e.log("получена команда остановки")
 			return nil
 		case <-ticker.C:
+			if e.guard != nil {
+				current, err := readDefaultRoute()
+				if err != nil || current != e.original {
+					e.currentHop = 0
+					return fmt.Errorf("изменился исходный маршрут сети")
+				}
+			}
 			for i, processes := range e.processes {
 				for _, process := range processes {
 					if err, exited := process.exitError(); exited {
+						e.currentHop = i
 						return fmt.Errorf("узел %d «%s»: %w", i+1, e.plan.Hops[i].Name, err)
 					}
 				}
@@ -915,6 +1020,12 @@ func (e *Engine) teardown() {
 		_ = exec.Command("ip", "-6", "route", "del", "blackhole", "2000::/3").Run()
 	}
 	_ = os.RemoveAll(e.privateDir)
+	e.processes = nil
+	e.hostRoutes = nil
+	e.netRoutes = nil
+	e.v6Added = false
+	e.dns = nil
+	e.argonRoutes = make(map[int][]string)
 	e.log("остановлено")
 }
 
@@ -928,4 +1039,91 @@ func writeSecretJSON(path string, value any) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+func hasV6(plan *Plan) bool {
+	for _, p := range plan.Hops {
+		if p.Proto == "argon6" {
+			return true
+		}
+	}
+	return false
+}
+func classifyChildError(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 78 {
+		return v6.PermanentError{Err: err}
+	}
+	return err
+}
+func (e *Engine) startArgon6(index int, p Profile, ip string, port int) (string, string, error) {
+	if port == 0 {
+		ep, err := endpointFor(p)
+		if err != nil {
+			return "", "", err
+		}
+		port = ep.Port
+	}
+	ready := e.privateFile(index, "argon6-ready.json")
+	os.Remove(ready)
+	identity := p.ArgonIdentity
+	if identity == "" {
+		identity = "device.json"
+	}
+	args := []string{"-server", net.JoinHostPort(ip, strconv.Itoa(port)), "-state", p.ArgonState, "-identity", identity, "-tun", fmt.Sprintf("cepa%d", index), "-ready-file", ready}
+	if err := e.spawn(index, "argon6-client", args, "", []string{"ARGON_MASTER_PASSWORD=" + p.Password}); err != nil {
+		return "", "", err
+	}
+	var result argonReady
+	err := e.wait(index, "v6 handshake", 60*time.Second, func() (bool, error) {
+		b, err := os.ReadFile(ready)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if err = json.Unmarshal(b, &result); err != nil {
+			return false, nil
+		}
+		return result.Interface != "" && result.Address != "", nil
+	})
+	return result.Interface, result.Address, err
+}
+
+// cleanupSuffix сохраняет здоровые процессы и маршруты до места отказа.
+func (e *Engine) cleanupSuffix(index int) {
+	if index < 0 || index >= len(e.checkpoints) {
+		index = 0
+	}
+	cp := e.checkpoints[index]
+	if index == 0 {
+		cp = hopCheckpoint{}
+	}
+	if e.dns != nil {
+		e.dns.restore()
+		e.dns = nil
+	}
+	for i := len(e.netRoutes) - 1; i >= cp.nets; i-- {
+		exec.Command("ip", "route", "del", e.netRoutes[i]).Run()
+	}
+	e.netRoutes = e.netRoutes[:min(cp.nets, len(e.netRoutes))]
+	for i := len(e.processes) - 1; i >= index; i-- {
+		for j := len(e.processes[i]) - 1; j >= 0; j-- {
+			e.processes[i][j].stop()
+		}
+	}
+	e.processes = e.processes[:min(index, len(e.processes))]
+	for i := len(e.hostRoutes) - 1; i >= cp.hosts; i-- {
+		exec.Command("ip", "route", "del", e.hostRoutes[i]).Run()
+	}
+	e.hostRoutes = e.hostRoutes[:min(cp.hosts, len(e.hostRoutes))]
+	if e.v6Added {
+		exec.Command("ip", "-6", "route", "del", "blackhole", "2000::/3").Run()
+		e.v6Added = false
+	}
+	for i := index; i < len(e.plan.Hops); i++ {
+		delete(e.argonRoutes, i)
+	}
+	e.resume = index
 }

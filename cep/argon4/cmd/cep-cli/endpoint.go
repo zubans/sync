@@ -55,6 +55,12 @@ func endpointFor(profile Profile) (Endpoint, error) {
 	case "openvpn":
 		remote, err := firstOpenVPNRemote(profile.Config)
 		return Endpoint{Host: remote.Host, Port: remote.Port}, err
+	case "argon6":
+		ep, e := parseHostPort(profile.Server)
+		if ep.Port == 0 {
+			ep.Port = 51820
+		}
+		return ep, e
 	case "argon4", "transit":
 		return parseArgonEndpoint(profile.Server)
 	default:
@@ -84,7 +90,7 @@ func resolvedPortFor(profile Profile) (int, error) {
 
 func transportProtoFor(profile Profile) string {
 	switch profile.Proto {
-	case "vless", "openconnect":
+	case "vless", "openconnect", "argon6":
 		return "tcp"
 	case "hysteria2", "hysteria", "argon4":
 		return "udp"

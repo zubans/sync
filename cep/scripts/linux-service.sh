@@ -78,6 +78,7 @@ Wants=network-online.target
 Type=simple
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=CEP_ARGON4=${INSTALL_DIR}/cep-argon4
+Environment=CEP_ARGON6=${INSTALL_DIR}/argon6-client
 ExecStart=${CLI} up -profiles ${PROFILES} -chain ${chain_id}
 Restart=on-failure
 RestartSec=5s
@@ -105,7 +106,7 @@ start_service() {
 case "${ACTION}" in
     install)
         require_linux
-        if [[ -z "${BUILD_DIR}" || ! -x "${BUILD_DIR}/cep-cli" || ! -x "${BUILD_DIR}/cep-argon4" ]]; then
+        if [[ -z "${BUILD_DIR}" || ! -x "${BUILD_DIR}/cep-cli" || ! -x "${BUILD_DIR}/cep-argon4" || ! -x "${BUILD_DIR}/argon6-client" ]]; then
             echo "Не найдены собранные бинарники в CEP_BUILD_DIR=${BUILD_DIR:-не задан}; запускайте через make install-cep-linux" >&2
             exit 1
         fi
@@ -113,6 +114,7 @@ case "${ACTION}" in
         run_root install -d -m 0700 "${CONFIG_DIR}"
         run_root install -m 0755 "${BUILD_DIR}/cep-cli" "${CLI}"
         run_root install -m 0755 "${BUILD_DIR}/cep-argon4" "${INSTALL_DIR}/cep-argon4"
+        run_root install -m 0755 "${BUILD_DIR}/argon6-client" "${INSTALL_DIR}/argon6-client"
         if [[ "${CEP_CONFIGURE:-1}" == "1" ]]; then
             configure_profiles
         fi
