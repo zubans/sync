@@ -5,6 +5,10 @@ import argparse
 import base64
 import json
 import os
+import select
+import socket
+import socketserver
+import threading
 from pathlib import Path
 import subprocess
 import tempfile
@@ -41,6 +45,7 @@ class Stand:
         self.results: list[dict] = []
         self.env = self.root / 'fixture.env'
         self.env.write_text('ARGON_MASTER_PASSWORD=isolated-lifecycle-test-password\nARGON_CA_PASSWORD=isolated-lifecycle-test-password\n')
+        self.relay = None
         self.uid = f'{os.getuid()}:{os.getgid()}'
 
     def docker(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess:
@@ -168,6 +173,7 @@ class Stand:
         self.assert_renewed('crl')
         self.result('истёкший CRL CA: отказ; восстановление доверия возвращает продление')
         self.rotation(identifier)
+        self.network_recovery()
 
     def rotation(self, revoked: str) -> None:
         self.admin('-action', 'rotate-node', '-output', '/work/next-runtime')
@@ -206,7 +212,64 @@ class Stand:
         self.finished(self.client('renew', '-probe', '1.1.1.1'))
         self.result('откат узла: прежний ключ с новым сертификатом, текущие отзывы сохранены')
 
+    def network_recovery(self) -> None:
+        # Только TCP relay на адресе Docker bridge. Маршруты хоста не меняются.
+        host, port = self.args.endpoint.rsplit(':', 1)
+        target = (host, int(port))
+        bridge = json.loads(self.docker('network', 'inspect', 'bridge').stdout)[0]['IPAM']['Config'][0]['Gateway']
+
+        class Relay(socketserver.BaseRequestHandler):
+            def handle(self) -> None:
+                with socket.create_connection(target, timeout=10) as upstream:
+                    upstream.settimeout(None)
+                    peers = [self.request, upstream]
+                    while True:
+                        readable, _, _ = select.select(peers, [], [], 5)
+                        for source in readable:
+                            data = source.recv(65536)
+                            if not data:
+                                return
+                            (upstream if source is self.request else self.request).sendall(data)
+
+        class Server(socketserver.ThreadingTCPServer):
+            daemon_threads = True
+
+        self.relay = Server((bridge, 0), Relay)
+        thread = threading.Thread(target=self.relay.serve_forever, daemon=True)
+        thread.start()
+        endpoint = f'{bridge}:{self.relay.server_address[1]}'
+        client = self.start('persistent', 'argon6-client', ['--cap-add', 'NET_ADMIN', '--device', '/dev/net/tun',
+                            '-v', f'{self.work / "renew"}:/state'],
+                            ['-state', '/state', '-identity', 'device.json', '-server', endpoint,
+                             '-route', '1.1.1.1/32', '-tun', 'a6test'])
+        def ready(count: int) -> None:
+            wait_for(lambda: self.docker('logs', client).stdout.count('v6 client ready') >= count)
+        ready(1)
+        self.docker('exec', client, 'ping', '-c', '1', '-W', '5', '1.1.1.1')
+        self.docker('restart', self.gateway)
+        ready(2)
+        self.docker('exec', client, 'ping', '-c', '1', '-W', '5', '1.1.1.1')
+        self.result('gateway restart: автоматическое восстановление и ICMP через VLESS')
+        if self.args.underlay_control:
+            control = Path(self.args.underlay_control)
+            if control.exists():
+                raise RuntimeError('control directory must be new')
+            control.mkdir(mode=0o700)
+            (control / 'restart-request').touch(mode=0o600)
+            print('WAIT: isolated underlay restart requested', flush=True)
+            wait_for(lambda: (control / 'restart-complete').exists(), 120)
+            ready(3)
+            self.docker('exec', client, 'ping', '-c', '1', '-W', '5', '1.1.1.1')
+            self.result('VLESS underlay restart: автоматическое восстановление и ICMP')
+        self.docker('stop', '--time', '15', client)
+        self.finished(client)
+        self.finished(self.client('renew', '-renew-only'))
+        self.result('после сетевых отказов обслуживание сертификата продолжается')
+
     def close(self) -> None:
+        if self.relay is not None:
+            self.relay.shutdown()
+            self.relay.server_close()
         for name in reversed(self.containers):
             self.docker('rm', '-f', name, ok=False)
         self.docker('run', '--rm', '--network', 'none', '-v', f'{self.root}:/cleanup',
@@ -220,6 +283,7 @@ def main() -> None:
     parser.add_argument('--endpoint', default='127.0.0.1:52820')
     parser.add_argument('--port', type=int, default=52820)
     parser.add_argument('--report', required=True)
+    parser.add_argument('--underlay-control', help='Новый каталог для обмена с внешним контроллером тестового underlay')
     args = parser.parse_args()
     os.umask(0o077)
     stand = Stand(args)

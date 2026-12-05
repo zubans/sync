@@ -11,7 +11,7 @@ WORKDIR /src/tunnel-server
 RUN CGO_ENABLED=0 go build -trimpath -o /out/argon6-gateway ./cmd/argon6-gateway \
     && CGO_ENABLED=0 go build -trimpath -o /out/argon6-client ./cmd/argon6-client
 FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables python3 ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables iputils-ping python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /out/ /usr/local/bin/
 COPY tunnel-server/ubuntu/issuer-fault-proxy.py /usr/local/bin/issuer-fault-proxy.py
