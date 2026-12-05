@@ -196,7 +196,6 @@ class Stand:
         self.assert_renewed('crl')
         self.result('истёкший CRL CA: отказ; восстановление доверия возвращает продление')
         self.rotation(identifier)
-        self.network_recovery()
 
     def rotation(self, revoked: str) -> None:
         self.admin('-action', 'rotate-node', '-output', '/work/next-runtime')
@@ -307,6 +306,7 @@ class Stand:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--image', required=True)
+    parser.add_argument('--scenario', choices=('all', 'certificates', 'network'), default='all')
     parser.add_argument('--endpoint', default='127.0.0.1:52820')
     parser.add_argument('--port', type=int, default=52820)
     parser.add_argument('--report', required=True)
@@ -317,10 +317,13 @@ def main() -> None:
     completed = False
     try:
         stand.prepare()
-        stand.test()
+        if args.scenario != 'network':
+            stand.test()
+        if args.scenario != 'certificates':
+            stand.network_recovery()
         completed = True
     finally:
-        Path(args.report).write_text(json.dumps({'image': args.image, 'endpoint': args.endpoint, 'completed': completed,
+        Path(args.report).write_text(json.dumps({'image': args.image, 'endpoint': args.endpoint, 'completed': completed, 'scenario': args.scenario,
                                     'results': stand.results}, indent=2, ensure_ascii=False) + '\n')
         stand.close()
 
