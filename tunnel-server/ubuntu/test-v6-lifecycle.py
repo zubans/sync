@@ -64,9 +64,9 @@ class Stand:
                     '--entrypoint', binary, self.args.image, *args)
         return name
 
-    def client(self, state: str, *extra: str) -> str:
+    def client(self, state: str, *extra: str, user: str | None = None) -> str:
         return self.start(f'client-{len(self.containers)}', 'argon6-client',
-                         ['--network', 'host', '--user', self.uid, '-v', f'{self.work / state}:/state'],
+                         ['--network', 'host', '--user', user or self.uid, '-v', f'{self.work / state}:/state'],
                          ['-state', '/state', '-identity', 'device.json', '-server', self.args.endpoint, *extra])
 
     def finished(self, name: str, success: bool = True) -> None:
@@ -289,7 +289,8 @@ class Stand:
             self.result('VLESS underlay restart: автоматическое восстановление и ICMP')
         self.docker('stop', '--time', '15', client)
         self.finished(client)
-        self.finished(self.client('renew', '-renew-only'))
+        # Постоянный TUN-клиент владеет состоянием как root; следующий процесс сохраняет владельца.
+        self.finished(self.client('renew', '-renew-only', user='0:0'))
         self.result('после сетевых отказов обслуживание сертификата продолжается')
 
     def close(self) -> None:
