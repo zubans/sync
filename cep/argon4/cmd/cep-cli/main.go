@@ -208,7 +208,7 @@ func printUsage() {
 
 check не считает прямую недоступность узла ошибкой: он может открываться
 через предыдущий узел. select интерактивно записывает UUID цепочки.
-Внешние программы: cep-argon4, openconnect, openvpn, xray, sing-box.
-Пути можно переопределить переменными CEP_ARGON4, CEP_OPENCONNECT,
+Внешние программы: argon6-client, cep-argon4, openconnect, openvpn, xray, sing-box.
+Пути можно переопределить переменными CEP_ARGON6, CEP_ARGON4, CEP_OPENCONNECT,
 CEP_OPENVPN, CEP_XRAY и CEP_SING_BOX.`)
 }

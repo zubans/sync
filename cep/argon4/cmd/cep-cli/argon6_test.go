@@ -97,3 +97,18 @@ func TestSuffixCleanupKeepsHealthyPrefix(t *testing.T) {
 		t.Fatal("healthy prefix discarded")
 	}
 }
+
+func TestWizardCreatesCertificateProfileWithoutEchoingSecret(t *testing.T) {
+	var output strings.Builder
+	w := newWizard(strings.NewReader("8\nGateway\n192.0.2.1:51820\nprivate-test-password\n/var/lib/cep-client\n\n"), &output)
+	p, e := w.promptProfile(1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if p.Proto != "argon6" || p.ArgonIdentity != "device.json" || p.ArgonState != "/var/lib/cep-client" {
+		t.Fatal("wrong profile")
+	}
+	if strings.Contains(output.String(), "private-test-password") {
+		t.Fatal("secret echoed")
+	}
+}

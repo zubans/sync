@@ -52,3 +52,15 @@ func TestStateLockExcludesClientAndAdministrativeImport(t *testing.T) {
 	}
 	release()
 }
+
+func TestReconnectDoesNotRetryInvalidLocalTrust(t *testing.T) {
+	p, _, device, root := identities(t)
+	crl := p.Trust.CRL
+	crl.Scope = device.Certificate.ID[:]
+	p.Trust.CRL, _ = root.Sign(crl)
+	calls := 0
+	err := Reconnect(context.Background(), func(context.Context) error { calls++; return ValidateClientState(p, device) }, nil)
+	if calls != 1 || !IsPermanent(err) {
+		t.Fatal("revoked local identity retried")
+	}
+}

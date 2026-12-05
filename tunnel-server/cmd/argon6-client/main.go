@@ -151,11 +151,13 @@ func runClient() error {
 	if password == "" && *installCertificate == "" && *exportCertificate == "" && *installBundle == "" {
 		return v6.PermanentError{Err: errors.New("требуется ARGON_MASTER_PASSWORD")}
 	}
-	unlock, e := v6.LockState(*dir)
-	if e != nil {
-		return v6.PermanentError{Err: e}
+	if *target == "" {
+		unlock, e := v6.LockState(*dir)
+		if e != nil {
+			return v6.PermanentError{Err: e}
+		}
+		defer unlock()
 	}
-	defer unlock()
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	var dev *tunnel.TunDevice
