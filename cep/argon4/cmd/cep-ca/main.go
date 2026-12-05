@@ -182,6 +182,11 @@ func main() {
 		if *output == "" {
 			log.Fatal("требуется -output: новый файл или каталог")
 		}
+		unlock, e := v6.LockPKI(*dir)
+		if e != nil {
+			log.Fatal(e)
+		}
+		defer unlock()
 		a, e := v6.LoadAuthority(filepath.Join(*dir, "intermediate.enc"), password)
 		if e != nil {
 			log.Fatal(e)
@@ -253,6 +258,12 @@ func main() {
 		if e := v6.ReadPrivateJSON(*requestFile, &request); e != nil {
 			log.Fatal(e)
 		}
+		unlock, e := v6.LockPKI(*dir)
+		if e != nil {
+			log.Fatal(e)
+		}
+		defer unlock()
+
 		authority, e := v6.LoadAuthority(filepath.Join(*dir, "intermediate.enc"), password)
 		if e != nil {
 			log.Fatal(e)
@@ -268,6 +279,11 @@ func main() {
 		if *output == "" {
 			log.Fatal("требуется -output")
 		}
+		unlock, e := v6.LockPKI(*dir)
+		if e != nil {
+			log.Fatal(e)
+		}
+		defer unlock()
 		a, e := v6.LoadAuthority(filepath.Join(*dir, "intermediate.enc"), password)
 		if e != nil {
 			log.Fatal(e)

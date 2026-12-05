@@ -20,7 +20,7 @@
 
 ## Мониторинг и уведомления
 
-`cep-ca -action status [-json] -state DIR` пароль не требует: читает публичные сертификаты, `runtime/node.json`, журналы `issued/` и `enrollments/` и статусы `.ops/*.json`. Код выхода 0/1/2 — ok/warning/critical. Проверяются сроки, цепочка доверия, соответствие ключа узла его сертификату и совпадение `issuer-public` с runtime.
+`cep-ca -action status [-json] -state DIR` пароль не требует: читает публичные сертификаты, `runtime/node.json`, журналы `issued/` и `enrollments/` и статусы `.ops/*.json`. Код выхода 0/1/2 — ok/warning/critical. Проверяются сроки, цепочка доверия, соответствие ключа узла его сертификату, совпадение `issuer-public` с runtime и то, что действующие клиенты журналов выпущены текущим промежуточным CA (`clients-issuer`).
 
 `tunnel-server/ubuntu/check-argon6-pki.sh` (cron раз в час) пишет `.ops/status.json` — тот же JSON для админки (этап 3) и внешнего мониторинга. Дополнительно он проверяет, что контейнеры шлюза и CA работают. Уведомления:
 
@@ -38,7 +38,7 @@
 
 ## Резервная копия
 
-`cep-ca -action backup -state DIR -output FILE`. В копию входят `root.enc`, `intermediate.enc` (они уже зашифрованы паролем PKI), `runtime/`, `issuer-public/bundle.json`, журналы `issued/`, `enrollments/`, `retired/`. Весь архив шифруется отдельным `ARGON6_BACKUP_PASSWORD` (Argon2id + AES-256-GCM). Перед записью копия расшифровывается, и ключи CA загружаются паролем PKI: непригодная копия не сохраняется. Несогласованный runtime (ключ узла не от его сертификата) в копию не попадает.
+`cep-ca -action backup -state DIR -output FILE`. В копию входят `root.enc`, `intermediate.enc` (они уже зашифрованы паролем PKI), `runtime/`, `issuer-public/bundle.json`, журналы `issued/`, `enrollments/`, `retired/`. Весь архив шифруется отдельным `ARGON6_BACKUP_PASSWORD` (Argon2id + AES-256-GCM). Перед записью копия расшифровывается, и ключи CA загружаются паролем PKI в памяти, без временных файлов: непригодная копия не сохраняется. Несогласованный runtime (ключ узла не от его сертификата) в копию не попадает.
 
 `backup-argon6-pki.sh` делает копию раз в сутки, хранит 30 последних (`ARGON6_BACKUP_KEEP`) и вызывает `ARGON6_BACKUP_COPY_COMMAND` для выноса копии с хоста. Без выноса копия не защищает от потери хоста. Пароли копии и PKI хранятся раздельно и не вместе с копией.
 
@@ -72,7 +72,7 @@ ID, ключ и `NotBefore` сохраняются, поэтому все выд
 Нужна при компрометации или плановой смене криптографии. В `Trust` один промежуточный CA, поэтому все листы переподписываются.
 
 1. `cep-ca -action rotate-intermediate -state DIR -output NEXT_STATE` — новый ключ CA. Узел и все клиенты из журналов `issued/` и `enrollments/` переподписываются с теми же ID, ключом, scope и сроком. Прежний CA попадает в CRL и в `retired/`. Отозванные и истёкшие клиенты не переподписываются. Ничего не активируется.
-2. Окно обслуживания: остановить gateway и issuer, затем `cep-ca -action activate-state -state DIR -input NEXT_STATE`. Переносятся только управляемые файлы (`intermediate.enc`, журналы, `retired/`, `reissued/`, runtime, `issuer-public`); `issuer.env`, сокет и статусы остаются. Отзывы, сделанные после подготовки, добавляются в новый CRL. Активацию можно повторить.
+2. Окно обслуживания: остановить gateway и issuer, затем `cep-ca -action activate-state -state DIR -input NEXT_STATE`. Переносятся только управляемые файлы (`intermediate.enc`, журналы, `retired/`, `reissued/`, runtime, `issuer-public`); `issuer.env`, сокет и статусы остаются. Отзывы, сделанные после подготовки, добавляются в новый CRL; продлённый после подготовки корень сохраняется. Клиенты, выпущенные прежним CA после подготовки (`issue-client`, `enroll-client`), переподписываются новым CA и попадают в `reissued/`. Активацию можно повторить.
 3. `docker compose … up -d --force-recreate`, затем `check-argon6-pki.sh` и `backup-argon6-pki.sh`.
 4. Клиентам доставить административным каналом:
    - Linux: `argon6-client -install-bundle runtime/bundle.json`, затем `-install-certificate reissued/<ID>.cert.json`;
@@ -91,7 +91,7 @@ ID, ключ и `NotBefore` сохраняются, поэтому все выд
 `rotate-node` и `rollback-node` готовят каталог. Его активирует `cep-ca -action activate-runtime -state DIR -input NEXT_RUNTIME`:
 
 - проверяет тот же корень, промежуточный CA, ID и роль узла, а также соответствие ключа и сертификата;
-- если после подготовки CRL обновлялся, берёт более новый CRL;
+- если после подготовки CRL обновлялся или корень и промежуточный CA продлевались (`renew-*`), берёт более новые сертификаты;
 - переименовывает `runtime` → `runtime.previous-<время>`, подготовленный каталог → `runtime`, и тем же bundle обновляет `issuer-public`;
 - после этого `up -d --force-recreate`: bind mount указывает на прежний каталог до пересоздания.
 
@@ -99,7 +99,7 @@ ID, ключ и `NotBefore` сохраняются, поэтому все выд
 
 ## Блокировки
 
-Изменяющие действия `cep-ca` (refresh-crl, backup, renew-*, rotate-intermediate, activate-*) берут `.pki.lock`. Параллельная операция получает отказ, а не смешанное состояние. Скрипты cron дополнительно сериализуются через `.crl-refresh.lock`.
+Изменяющие действия `cep-ca` (issue-client, enroll-client, recover-client, rotate-node, rollback-node, refresh-crl, backup, renew-*, rotate-intermediate, activate-*) берут `.pki.lock`. Параллельная операция получает отказ, а не смешанное состояние. Скрипты cron дополнительно сериализуются через `.crl-refresh.lock`: обновление CRL ждёт копию до `ARGON6_LOCK_WAIT` (900 с), а не пропускается; при таймауте записывается `ok:false`.
 
 ## Проверки
 

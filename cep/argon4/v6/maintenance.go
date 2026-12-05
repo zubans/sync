@@ -119,11 +119,19 @@ func InstallBundle(path string, next Bundle, now time.Time) error {
 	if e := next.Trust.VerifyLeaf(next.Node, cert.Node, now); e != nil {
 		return e
 	}
-	if e := next.Limits.Validate(); e != nil {
+	if e := validateBundleShape(next); e != nil {
 		return e
 	}
-	if next.Cover < CoverTorrent || next.Cover > CoverVideo || next.MaxWire < 576 || next.MaxWire > 16384 {
+	return ReplacePrivateJSON(path, next)
+}
+
+// validateBundleShape — параметры оболочки, общие для Linux и аппаратных клиентов.
+func validateBundleShape(b Bundle) error {
+	if e := b.Limits.Validate(); e != nil {
+		return e
+	}
+	if b.Cover < CoverTorrent || b.Cover > CoverVideo || b.MaxWire < 576 || b.MaxWire > 16384 {
 		return ErrRenewal
 	}
-	return ReplacePrivateJSON(path, next)
+	return nil
 }

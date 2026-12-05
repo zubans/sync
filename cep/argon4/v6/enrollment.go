@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -44,6 +45,9 @@ func NewEnrollment(p DevicePlatform, keyID string, b Bundle, now time.Time) (Enr
 	if err := b.Trust.VerifyLeaf(b.Node, cert.Node, now); err != nil {
 		return r, err
 	}
+	if err := validateBundleShape(b); err != nil {
+		return r, err
+	}
 	s, err := PlatformSigner(p, keyID)
 	if err != nil {
 		return r, err
@@ -78,10 +82,18 @@ func NewEnrollment(p DevicePlatform, keyID string, b Bundle, now time.Time) (Enr
 }
 
 // IssueEnrollment использует локальный журнал: повтор административного выпуска идемпотентен.
+// Запрос передают оператору вручную, поэтому окно — неделя; повтор защищён журналом по ID из ключа.
+const EnrollmentMaxAge = 7 * 24 * time.Hour
+
+var ErrEnrollmentExpired = errors.New("запрос на регистрацию устарел, создайте новый")
+
 func IssueEnrollment(a *cert.Authority, b Bundle, r EnrollmentRequest, journal string, now time.Time) (PlatformState, error) {
 	fail := PlatformState{}
-	if r.ID != EnrollmentID(r.Public) || r.NodeID != b.Node.ID || r.RootHash != sha256.Sum256(b.Trust.Root.Public) || r.IssuedAt > now.Add(30*time.Second).Unix() || r.IssuedAt < now.Add(-30*time.Minute).Unix() {
+	if r.ID != EnrollmentID(r.Public) || r.NodeID != b.Node.ID || r.RootHash != sha256.Sum256(b.Trust.Root.Public) || r.IssuedAt > now.Add(30*time.Second).Unix() {
 		return fail, ErrRenewal
+	}
+	if r.IssuedAt < now.Add(-EnrollmentMaxAge).Unix() {
+		return fail, ErrEnrollmentExpired
 	}
 	if err := b.Trust.VerifyLeaf(b.Node, cert.Node, now); err != nil {
 		return fail, err

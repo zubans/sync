@@ -52,6 +52,20 @@ final class Argon6BrokerTests: XCTestCase {
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
         XCTAssertNotNil(object["error"] as? String)
     }
+
+    func testMissingHelperIsReportedAndPathSurvivesRestart() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("b6-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = try Argon6Broker(directory: dir, allowedPeer: nil)
+        let reply = try XCTUnwrap(try call(first.path, op: "load"))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        XCTAssertTrue((object["error"] as? String ?? "").contains("argon6-platform"))
+        // Падение приложения оставляет сокет: новый брокер занимает тот же путь.
+        let second = try Argon6Broker(directory: dir, allowedPeer: selfPath())
+        defer { second.stop() }
+        XCTAssertEqual(first.path, second.path)
+        XCTAssertNotNil(try call(second.path, op: "unknown"))
+    }
 }
 
 /// Сквозная регистрация на настоящем Secure Enclave. Запуск:

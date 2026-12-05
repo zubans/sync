@@ -184,18 +184,25 @@ func inspectClients(s *PKIStatus, dir string, trust cert.Trust, th Thresholds, n
 			}
 		}
 	}
-	var stale []string
+	var stale, foreign []string
 	active := 0
 	for id, c := range latest {
 		if trust.Revoked(id) || c.NotAfter <= now.Unix() {
 			continue
 		}
 		active++
+		if c.Issuer != trust.Intermediate.ID {
+			foreign = append(foreign, fmtID(id))
+		}
 		if time.Unix(c.NotAfter, 0).Sub(now) <= th.ClientStale {
 			stale = append(stale, fmtID(id))
 		}
 	}
 	sort.Strings(stale)
+	sort.Strings(foreign)
+	if len(foreign) > 0 {
+		s.add("clients-issuer", LevelCritical, fmt.Sprintf("выпущены не текущим промежуточным CA: %d (%s)", len(foreign), strings.Join(foreign[:min(len(foreign), 10)], ", ")), 0)
+	}
 	if len(stale) == 0 {
 		s.add("clients", LevelOK, fmt.Sprintf("действующих в журнале: %d", active), 0)
 		return

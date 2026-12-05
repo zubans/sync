@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -64,7 +65,7 @@ func LoadPlatformState(p DevicePlatform, keyID string) (PlatformState, error) {
 		return state, ErrNoPlatformState
 	}
 	if err = decodeControlPlatform(raw, &state); err != nil {
-		return state, err
+		return state, fmt.Errorf("%w: %v", ErrInvalidPlatformState, err)
 	}
 	return state, nil
 }
@@ -93,6 +94,9 @@ func ImportPlatformState(p DevicePlatform, keyID string, raw []byte) error {
 	if err := decodeControlPlatform(raw, &next); err != nil {
 		return err
 	}
+	if err := validateBundleShape(next.Bundle); err != nil {
+		return err
+	}
 	signer, err := PlatformSigner(p, keyID)
 	if err != nil {
 		return err
@@ -115,7 +119,19 @@ func ImportPlatformState(p DevicePlatform, keyID string, raw []byte) error {
 	return p.SaveState(keyID, canonical)
 }
 
-var ErrNoPlatformState = errors.New("состояние устройства ещё не зарегистрировано")
+var (
+	ErrNoPlatformState      = errors.New("состояние устройства ещё не зарегистрировано")
+	ErrInvalidPlatformState = errors.New("состояние устройства повреждено")
+)
+
+// platformError: ошибки содержимого (нет регистрации, повреждено, неверный ключ) постоянны,
+// сбои IPC брокера и Keystore повторяются с backoff.
+func platformError(err error) error {
+	if errors.Is(err, ErrNoPlatformState) || errors.Is(err, ErrInvalidPlatformState) || errors.Is(err, ErrHandshake) {
+		return PermanentError{err}
+	}
+	return err
+}
 
 type ClientConfiguration struct {
 	Address, Gateway string
@@ -147,11 +163,11 @@ func (c *PlatformClient) Run(ctx context.Context) error {
 	return Reconnect(ctx, func(ctx context.Context) error {
 		state, err := LoadPlatformState(c.Platform, c.KeyID)
 		if err != nil {
-			return PermanentError{err}
+			return platformError(err)
 		}
 		signer, err := PlatformSigner(c.Platform, c.KeyID)
 		if err != nil {
-			return PermanentError{err}
+			return platformError(err)
 		}
 		device := DeviceIdentity{state.Certificate, signer}
 		policy := state.Bundle.Policy(c.Password)

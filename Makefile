@@ -128,7 +128,7 @@ android/local.properties:
 	@test -d "$(ANDROID_SDK)" || { echo "Android SDK не найден в $(ANDROID_SDK) — укажите ANDROID_SDK=/путь/к/sdk"; exit 1; }
 	echo "sdk.dir=$(ANDROID_SDK)" > $@
 
-$(CEP_AAR): $(wildcard android/cep-engine/*.go android/cep-engine/argon4/*.go android/cep-engine/go.mod android/cep-engine/go.sum)
+$(CEP_AAR): $(wildcard android/cep-engine/*.go android/cep-engine/argon4/*.go android/cep-engine/go.mod android/cep-engine/go.sum) $(shell find cep/argon4 -name '*.go' -not -name '*_test.go' 2>/dev/null)
 	android/cep-engine/build.sh
 
 device-apk: android/local.properties $(CEP_AAR) ## Собрать debug APK клиента Android (SERVER_URL=http://host:port)
@@ -145,10 +145,10 @@ device-apk-cleanup: ## Удалить неиспользуемые APK с сер
 
 device-release: ## Собрать и опубликовать release APK на сервер в Docker (FORCE=1)
 	@test -f "$(KEYSTORE)" || { echo "Нет ключа подписи $(KEYSTORE): скопируйте ~/.android/debug.keystore (или KEYSTORE=путь)"; exit 1; }
-	@rev=$$(git rev-parse HEAD:android); \
+	@rev=$$(git rev-parse HEAD:android HEAD:cep/argon4 | git hash-object --stdin); \
 	active=$$($(APP_T) php bin/console app:release:revision | tr -d '\r'); \
 	if [ "$$rev" = "$$active" ] && [ -z "$(FORCE)" ]; then echo "Клиент не менялся с активной версии — сборка не нужна"; exit 0; fi; \
-	code=$$(git rev-list --count HEAD -- android); \
+	code=$$(git rev-list --count HEAD -- android cep/argon4); \
 	echo "Собираю версию 1.$$code"; \
 	docker build --platform linux/amd64 -q -t $(BUILDER) docker/android-builder > /dev/null && \
 	mkdir -p "$(GRADLE_CACHE)" && \

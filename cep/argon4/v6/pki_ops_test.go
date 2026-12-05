@@ -252,6 +252,13 @@ func TestIntermediateRotationReissuesAndKeepsRevocations(t *testing.T) {
 	if report.Reissued != 3 {
 		t.Fatalf("report: %+v", report)
 	}
+	// Регистрация прежним CA между подготовкой и активацией.
+	late := memoryKey(t)
+	lateRequest, _ := NewEnrollment(late, "l", b, f.now)
+	lateState, e := IssueEnrollment(a, b, lateRequest, filepath.Join(f.dir, "enrollments"), f.now)
+	if e != nil {
+		t.Fatal(e)
+	}
 	time.Sleep(1100 * time.Millisecond)
 	f.revoke(t, other.Certificate.ID)
 	if _, e = ActivateState(f.dir, staged, testPKIPassword, time.Now()); e != nil {
@@ -259,6 +266,16 @@ func TestIntermediateRotationReissuesAndKeepsRevocations(t *testing.T) {
 	}
 	now := time.Now()
 	active := f.bundle(t)
+	var lateNext PlatformState
+	if e = ReadPrivateJSON(filepath.Join(f.dir, "reissued", fmtID(lateState.Certificate.ID)+".state.json"), &lateNext); e != nil {
+		t.Fatal("post-staging enrollment not reissued: ", e)
+	}
+	if e = active.Trust.VerifyLeaf(lateNext.Certificate, cert.Client, now); e != nil {
+		t.Fatal(e)
+	}
+	if s := InspectPKI(f.dir, DefaultThresholds(), now); item(s, "clients-issuer").Level != "" {
+		t.Fatalf("journal still has old-issuer clients: %+v", item(s, "clients-issuer"))
+	}
 	if active.Trust.Intermediate.ID == b.Trust.Intermediate.ID || !active.Trust.Revoked(b.Trust.Intermediate.ID) || !active.Trust.Revoked(other.Certificate.ID) {
 		t.Fatal("rotation lost revocations or did not switch CA")
 	}
@@ -326,12 +343,20 @@ func TestActivateRuntimeKeepsNewerCRL(t *testing.T) {
 		t.Fatal(e)
 	}
 	time.Sleep(1100 * time.Millisecond)
+	if _, e := RenewAuthority(f.dir, testPKIPassword, "intermediate", time.Now()); e != nil {
+		t.Fatal(e)
+	}
+	renewed := f.bundle(t).Trust.Intermediate
+	time.Sleep(1100 * time.Millisecond)
 	f.revoke(t, f.client.Certificate.ID)
 	previous, e := ActivateRuntime(f.dir, staged, time.Now())
 	if e != nil {
 		t.Fatal(e)
 	}
 	active := f.bundle(t)
+	if active.Trust.Intermediate.NotAfter != renewed.NotAfter {
+		t.Fatal("activation reverted renewed intermediate certificate")
+	}
 	public := readBundle(t, filepath.Join(f.dir, "issuer-public", "bundle.json"))
 	old := readBundle(t, filepath.Join(previous, "bundle.json"))
 	if !active.Trust.Revoked(f.client.Certificate.ID) || public.Trust.CRL.NotBefore != active.Trust.CRL.NotBefore || string(public.Node.Public) != string(active.Node.Public) || string(old.Node.Public) == string(active.Node.Public) {

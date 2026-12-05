@@ -237,15 +237,12 @@ func VerifyBackup(data []byte, backupPassword, pkiPassword string, now time.Time
 	if e != nil {
 		return BackupManifest{}, e
 	}
-	tmp, e := os.MkdirTemp("", "argon6-verify-")
+	// Проверка в памяти: открытые ключи узла из копии не попадают во временные файлы.
+	b, node, e := archiveRuntime(a.Files)
 	if e != nil {
 		return a.Manifest, e
 	}
-	defer os.RemoveAll(tmp)
-	if e = writeArchive(a, tmp); e != nil {
-		return a.Manifest, e
-	}
-	_, _, _, e = loadCheckedState(tmp, pkiPassword, now, true)
+	_, _, e = checkState(b, node, a.Files["root.enc"], a.Files["intermediate.enc"], pkiPassword, now, true)
 	return a.Manifest, e
 }
 
@@ -280,10 +277,26 @@ func loadCheckedState(dir, password string, now time.Time, allowExpiredCRL bool)
 	if e = ReadPrivateJSON(filepath.Join(dir, "runtime", "bundle.json"), &b); e != nil {
 		return
 	}
-	if root, e = LoadAuthority(filepath.Join(dir, "root.enc"), password); e != nil {
+	var node DiskIdentity
+	if e = ReadPrivateJSON(filepath.Join(dir, "runtime", "node.json"), &node); e != nil {
 		return
 	}
-	if intermediate, e = LoadAuthority(filepath.Join(dir, "intermediate.enc"), password); e != nil {
+	var rootRaw, intermediateRaw []byte
+	if rootRaw, e = readStateFile(dir, "root.enc"); e != nil {
+		return
+	}
+	if intermediateRaw, e = readStateFile(dir, "intermediate.enc"); e != nil {
+		return
+	}
+	root, intermediate, e = checkState(b, node, rootRaw, intermediateRaw, password, now, allowExpiredCRL)
+	return
+}
+
+func checkState(b Bundle, node DiskIdentity, rootRaw, intermediateRaw []byte, password string, now time.Time, allowExpiredCRL bool) (root, intermediate *cert.Authority, e error) {
+	if root, e = DecodeAuthority(rootRaw, password); e != nil {
+		return
+	}
+	if intermediate, e = DecodeAuthority(intermediateRaw, password); e != nil {
 		return
 	}
 	if root.Certificate.ID != b.Trust.Root.ID || !bytes.Equal(root.Certificate.Public, b.Trust.Root.Public) {
@@ -292,10 +305,6 @@ func loadCheckedState(dir, password string, now time.Time, allowExpiredCRL bool)
 	}
 	if intermediate.Certificate.ID != b.Trust.Intermediate.ID || !bytes.Equal(intermediate.Certificate.Public, b.Trust.Intermediate.Public) {
 		e = errors.New("intermediate.enc не соответствует промежуточному CA bundle")
-		return
-	}
-	var node DiskIdentity
-	if e = ReadPrivateJSON(filepath.Join(dir, "runtime", "node.json"), &node); e != nil {
 		return
 	}
 	if e = runtimeConsistent(b, node); e != nil {
@@ -697,6 +706,7 @@ func ActivateRuntime(dir, next string, now time.Time) (string, error) {
 	if !sameTrustAnchor(current.Trust, staged.Trust) || current.Node.ID != staged.Node.ID || current.Node.Roles != staged.Node.Roles || current.Trust.Intermediate.ID != staged.Trust.Intermediate.ID {
 		return "", errors.New("подготовленный runtime относится к другому корню, CA или узлу")
 	}
+	keepRenewedAuthorities(current.Trust, &staged.Trust)
 	if current.Trust.CRL.NotBefore > staged.Trust.CRL.NotBefore {
 		staged.Trust.CRL = current.Trust.CRL
 	}
@@ -725,6 +735,19 @@ func ActivateRuntime(dir, next string, now time.Time) (string, error) {
 		}
 	}
 	return previous, nil
+}
+
+// keepRenewedAuthorities: renew-root/renew-intermediate после подготовки продлевают
+// сертификат того же ключа; подготовленный каталог не должен вернуть прежний срок.
+func keepRenewedAuthorities(current cert.Trust, staged *cert.Trust) bool {
+	changed := false
+	if current.Root.ID == staged.Root.ID && bytes.Equal(current.Root.Public, staged.Root.Public) && current.Root.NotAfter > staged.Root.NotAfter {
+		staged.Root, changed = current.Root, true
+	}
+	if current.Intermediate.ID == staged.Intermediate.ID && bytes.Equal(current.Intermediate.Public, staged.Intermediate.Public) && current.Intermediate.NotAfter > staged.Intermediate.NotAfter {
+		staged.Intermediate, changed = current.Intermediate, true
+	}
+	return changed
 }
 
 // copyStateFile атомарно заменяет файл каталога PKI содержимым подготовленного.
@@ -773,15 +796,22 @@ func ActivateState(dir, next, password string, now time.Time) (string, error) {
 	if e = ReadPrivateJSON(filepath.Join(dir, "runtime", "bundle.json"), &current); e != nil {
 		return "", e
 	}
-	root, _, staged, e := loadCheckedState(next, password, now, false)
+	root, nextCA, staged, e := loadCheckedState(next, password, now, false)
 	if e != nil {
 		return "", fmt.Errorf("подготовленный каталог: %w", e)
 	}
 	if !sameTrustAnchor(current.Trust, staged.Trust) || current.Node.ID != staged.Node.ID {
 		return "", errors.New("подготовленный каталог относится к другому корню или узлу")
 	}
+	changed := keepRenewedAuthorities(current.Trust, &staged.Trust)
 	if current.Trust.CRL.NotBefore >= staged.Trust.CRL.NotBefore {
 		if staged.Trust.CRL, _, e = mergedCRL(root, staged.Trust, []cert.Trust{current.Trust}, nil, now); e != nil {
+			return "", e
+		}
+		changed = true
+	}
+	if changed {
+		if e = staged.Trust.VerifyLeaf(staged.Node, cert.Node, now); e != nil {
 			return "", e
 		}
 		for _, name := range []string{"runtime/bundle.json", "issuer-public/bundle.json"} {
@@ -800,6 +830,35 @@ func ActivateState(dir, next, password string, now time.Time) (string, error) {
 			}
 			if e = copyStateFile(next, dir, sub+"/"+entry.Name()); e != nil {
 				return "", e
+			}
+		}
+	}
+	// Клиенты, выпущенные прежним CA после подготовки, переподписываются здесь же.
+	if current.Trust.Intermediate.ID != staged.Trust.Intermediate.ID {
+		for _, sub := range []string{"issued", "enrollments"} {
+			entries, _ := os.ReadDir(filepath.Join(dir, sub))
+			for _, entry := range entries {
+				var c cert.Certificate
+				path := filepath.Join(dir, sub, entry.Name())
+				if entry.IsDir() || entry.Name() == "trust.json" || ReadPrivateJSON(path, &c) != nil || c.Kind != cert.Client || c.Issuer != current.Trust.Intermediate.ID {
+					continue
+				}
+				fresh, e := ReissueLeaf(nextCA, staged.Trust, c, current.Trust.Intermediate, now)
+				if e != nil {
+					continue // отозван или истекает
+				}
+				id := fmtID(fresh.ID)
+				for _, w := range []struct {
+					path string
+					v    any
+				}{{path, fresh}, {filepath.Join(dir, "reissued", id+".cert.json"), fresh}, {filepath.Join(dir, "reissued", id+".state.json"), PlatformState{Bundle: staged, Certificate: fresh}}} {
+					if e = os.MkdirAll(filepath.Dir(w.path), 0700); e == nil {
+						e = ReplacePrivateJSON(w.path, w.v)
+					}
+					if e != nil {
+						return "", e
+					}
+				}
 			}
 		}
 	}

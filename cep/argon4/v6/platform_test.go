@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 )
@@ -57,6 +58,13 @@ func TestPlatformEnrollmentPinsTrustAndDoesNotTransferPrivateKey(t *testing.T) {
 	if _, err = IssueEnrollment(f.ca, f.bundle, stolen, journal, f.now); err == nil {
 		t.Fatal("foreign certificate ID accepted")
 	}
+	// Ручная передача оператору: сутки — норма, больше недели — понятный отказ.
+	if _, err = IssueEnrollment(f.ca, f.bundle, request, t.TempDir(), f.now.Add(EnrollmentMaxAge+time.Minute)); !errors.Is(err, ErrEnrollmentExpired) {
+		t.Fatal("stale enrollment: ", err)
+	}
+	if _, err = IssueEnrollment(f.ca, f.bundle, request, t.TempDir(), f.now.Add(2*time.Hour)); err != nil {
+		t.Fatal("enrollment older than 30 minutes: ", err)
+	}
 	issued, err := IssueEnrollment(f.ca, f.bundle, request, journal, f.now)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +106,11 @@ func TestPlatformEnrollmentPinsTrustAndDoesNotTransferPrivateKey(t *testing.T) {
 		t.Fatal("native signer not called")
 	}
 	before := bytes.Clone(hardware.state)
+	shape := issued
+	shape.Bundle.MaxWire = 0
+	if bad, _ := json.Marshal(shape); ImportPlatformState(hardware, "profile", bad) == nil {
+		t.Fatal("invalid bundle shape accepted")
+	}
 	tampered := issued
 	tampered.Bundle.Trust.Root.ID[0] ^= 1
 	bad, _ := json.Marshal(tampered)

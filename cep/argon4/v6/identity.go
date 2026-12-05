@@ -182,7 +182,12 @@ func LoadAuthority(path, password string) (*cert.Authority, error) {
 	if e != nil {
 		return nil, e
 	}
-	if len(b) < 5+32+12+16 || string(b[:5]) != "A6CA1" {
+	return DecodeAuthority(b, password)
+}
+
+// DecodeAuthority расшифровывает ключ CA из байтов, не касаясь диска.
+func DecodeAuthority(b []byte, password string) (*cert.Authority, error) {
+	if len(b) > 32768 || len(b) < 5+32+12+16 || string(b[:5]) != "A6CA1" {
 		return nil, ErrHandshake
 	}
 	key := argon2.IDKey([]byte(password), b[5:37], 3, 64*1024, 2, 32)
