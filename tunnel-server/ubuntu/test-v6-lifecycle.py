@@ -45,6 +45,7 @@ class Stand:
         self.results: list[dict] = []
         self.env = self.root / 'fixture.env'
         self.env.write_text('ARGON_MASTER_PASSWORD=isolated-lifecycle-test-password\nARGON_CA_PASSWORD=isolated-lifecycle-test-password\n')
+        self.original_devices: dict[str, dict] = {}
         self.relay = None
         self.uid = f'{os.getuid()}:{os.getgid()}'
 
@@ -82,7 +83,9 @@ class Stand:
 
     def assert_renewed(self, state: str, expected: dict | None = None) -> None:
         old = read(self.work / state / 'before.json')
-        new = read(self.work / state / 'device.json')['Certificate']
+        disk = read(self.work / state / 'device.json')
+        new = disk['Certificate']
+        assert disk['P256'] == self.original_devices[state]['P256']
         assert new['NotAfter'] > old['NotAfter']
         for field in ('ID', 'Issuer', 'Kind', 'Roles', 'Public', 'Scope'):
             assert old[field] == new[field], field
@@ -98,6 +101,8 @@ class Stand:
         self.docker('run', '--rm', '--network', 'none', '--user', self.uid,
                     '--env-file', str(self.env), '-v', f'{self.root}:/fixture', '--entrypoint', 'argon6-fixture',
                     self.args.image, '-output', '/fixture/work')
+        for state in ('renew', 'lost', 'write', 'revoke', 'expired', 'crl'):
+            self.original_devices[state] = read(self.work / state / 'device.json')
         for directory in ('issued', 'issuer-public', 'issuer-run', 'fault'):
             (self.work / directory).mkdir(mode=0o700)
         self.admin('-action', 'publish-trust', '-publish', '/work/issuer-public')
@@ -130,6 +135,12 @@ class Stand:
         assert read(self.work / state / 'device.json')['Certificate'] == read(self.work / state / 'before.json')
         return client, response
 
+    def denied_count(self) -> int:
+        audit = self.work / 'fault/audit.jsonl'
+        if not audit.exists():
+            return 0
+        return sum(json.loads(line)['status'] == 403 for line in audit.read_text().splitlines())
+
     def test(self) -> None:
         self.finished(self.client('renew', '-renew-only'))
         self.assert_renewed('renew')
@@ -152,10 +163,20 @@ class Stand:
         self.result('отказ записи: старое состояние цело, повтор сохраняет результат')
         client, response = self.dropped('revoke')
         identifier = ''.join(f'{v:02x}' for v in response['Certificate']['ID'])
+        old_gateway = (self.work / 'pki/runtime/bundle.json').read_bytes()
         self.admin('-action', 'refresh-crl', '-revoke', identifier, '-publish', '/work/issuer-public')
+        current_gateway = (self.work / 'pki/runtime/bundle.json').read_bytes()
+        # Намеренно оставляем шлюзу старое доверие: отказ должен дать сам CA, включая кеш выдачи.
+        (self.work / 'pki/runtime/bundle.json').write_bytes(old_gateway)
+        denied_before = self.denied_count()
         self.finished(client, success=False)
+        assert self.denied_count() > denied_before
+        (self.work / 'pki/runtime/bundle.json').write_bytes(current_gateway)
         assert read(self.work / 'revoke/device.json')['Certificate'] == read(self.work / 'revoke/before.json')
-        self.result('отзыв после commit: повтор не обходит отзыв')
+        self.result('отзыв после commit: CA отклоняет повтор при устаревшем CRL шлюза')
+        recovered = self.admin('-action', 'recover-client', '-certificate', '/work/revoke/before.json', '-output', '/work/revoked-recovery.json', ok=False)
+        assert recovered.returncode != 0 and not (self.work / 'revoked-recovery.json').exists()
+        self.result('административное восстановление отозванного ID запрещено')
         for state in ('renew', 'expired', 'crl'):
             self.command('argon6-client', '-state', f'/work/{state}', '-install-bundle', '/work/pki/runtime/bundle.json')
         self.finished(self.client('expired', '-renew-only'), success=False)
@@ -166,7 +187,9 @@ class Stand:
         self.result('просрочка: online отказ, административный импорт восстанавливает доступ')
         original = (self.work / 'issuer-public/bundle.json').read_bytes()
         (self.work / 'issuer-public/bundle.json').write_bytes((self.work / 'expired-crl.json').read_bytes())
+        denied_before = self.denied_count()
         self.finished(self.client('crl', '-renew-only'), success=False)
+        assert self.denied_count() > denied_before
         assert read(self.work / 'crl/device.json')['Certificate'] == read(self.work / 'crl/before.json')
         (self.work / 'issuer-public/bundle.json').write_bytes(original)
         self.finished(self.client('crl', '-renew-only'))

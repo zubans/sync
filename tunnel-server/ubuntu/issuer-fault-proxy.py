@@ -38,6 +38,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError:
             self.send_error(503)
             return
+        with (ROOT / 'audit.jsonl').open('a') as audit:
+            audit.write(json.dumps({'status': status}) + '\n')
         if status == 200 and (ROOT / 'drop-next').exists():
             # Ответ получен от настоящего CA после записи в журнал.
             (ROOT / 'drop-next').unlink()
