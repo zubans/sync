@@ -18,11 +18,12 @@ import (
 
 func main() {
 	dir := flag.String("state", "", "Каталог PKI")
-	action := flag.String("action", "", "bootstrap, issue-client, refresh-crl, recover-client, rotate-node")
+	action := flag.String("action", "", "bootstrap, issue-client, refresh-crl, recover-client, rotate-node, rollback-node")
 	output := flag.String("output", "", "Новый файл ключа и сертификата клиента")
 	revoked := flag.String("revoke", "", "ID для отзыва через запятую; существующие отзывы сохраняются")
 	certificateFile := flag.String("certificate", "", "Файл прежнего сертификата для административного восстановления")
 	publish := flag.String("publish", "", "Каталог публичного bundle для изолированного CA")
+	previousRuntime := flag.String("previous-runtime", "", "Прежний runtime для подготовки безопасного отката узла")
 	flag.Parse()
 	password := os.Getenv("ARGON_MASTER_PASSWORD")
 	if *dir == "" || password == "" {
@@ -59,13 +60,27 @@ func main() {
 		}
 		publishBundle()
 
-	case "recover-client", "rotate-node":
+	case "recover-client", "rotate-node", "rollback-node":
 		if *output == "" {
 			log.Fatal("требуется -output: новый файл или каталог")
 		}
 		a, e := v6.LoadAuthority(filepath.Join(*dir, "intermediate.enc"), password)
 		if e != nil {
 			log.Fatal(e)
+		}
+		if *action == "rollback-node" {
+			if *previousRuntime == "" {
+				log.Fatal("требуется -previous-runtime")
+			}
+			var previous v6.DiskIdentity
+			if e = v6.ReadPrivateJSON(filepath.Join(*previousRuntime, "node.json"), &previous); e != nil {
+				log.Fatal(e)
+			}
+			if e = v6.StageNodeRollback(*output, bundle, previous, a, time.Now()); e != nil {
+				log.Fatal(e)
+			}
+			log.Print("откат подготовлен с актуальным доверием; переключите runtime и bundle согласованно")
+			return
 		}
 		if *action == "rotate-node" {
 			if e = v6.StageNodeRotation(*output, bundle, a, time.Now()); e != nil {

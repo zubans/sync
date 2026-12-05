@@ -48,6 +48,41 @@ func StageNodeRotation(dir string, b Bundle, a *cert.Authority, now time.Time) e
 	return WritePrivateJSON(filepath.Join(dir, "bundle.json"), b)
 }
 
+// StageNodeRollback повторно удостоверяет прежний ключ актуальным CA и CRL.
+// Снимок доверия из прежнего runtime не используется: отзывы не откатываются.
+func StageNodeRollback(dir string, b Bundle, previous DiskIdentity, a *cert.Authority, now time.Time) error {
+	if previous.Certificate.ID != b.Node.ID || previous.Certificate.Roles != b.Node.Roles {
+		return ErrRenewal
+	}
+	if e := b.Trust.VerifyLeaf(b.Node, cert.Node, now); e != nil {
+		return e
+	}
+	identity, e := previous.NodeIdentity()
+	if e != nil {
+		return e
+	}
+	public := append(identity.X25519.PublicKey().Bytes(), identity.KEM.EncapsulationKey().Bytes()...)
+	if !bytes.Equal(public, previous.Certificate.Public) {
+		return ErrRenewal
+	}
+	next, e := RenewLeaf(a, b.Trust, previous.Certificate, now, false)
+	if e != nil {
+		return e
+	}
+	if next.NotAfter < b.Node.NotAfter {
+		return ErrRenewal
+	}
+	previous.Certificate = next
+	b.Node = next
+	if e = os.Mkdir(dir, 0700); e != nil {
+		return e
+	}
+	if e = WritePrivateJSON(filepath.Join(dir, "node.json"), previous); e != nil {
+		return e
+	}
+	return WritePrivateJSON(filepath.Join(dir, "bundle.json"), b)
+}
+
 // InstallDeviceCertificate не принимает изменение ключа, ID или прав устройства.
 // Может применяться после ручного восстановления истёкшего сертификата.
 func InstallDeviceCertificate(path string, trust cert.Trust, next cert.Certificate, now time.Time) error {

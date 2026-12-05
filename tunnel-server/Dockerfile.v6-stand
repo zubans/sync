@@ -1,0 +1,18 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.25 AS builder
+WORKDIR /src
+COPY cep/argon4 ./cep/argon4
+COPY tunnel-server ./tunnel-server
+WORKDIR /src/cep/argon4
+RUN CGO_ENABLED=0 go build -trimpath -o /out/argon6-fixture ./cmd/argon6-fixture \
+    && CGO_ENABLED=0 go build -trimpath -o /out/cep-ca ./cmd/cep-ca \
+    && CGO_ENABLED=0 go build -trimpath -o /out/cep-ca-server ./cmd/cep-ca-server
+WORKDIR /src/tunnel-server
+RUN CGO_ENABLED=0 go build -trimpath -o /out/argon6-gateway ./cmd/argon6-gateway \
+    && CGO_ENABLED=0 go build -trimpath -o /out/argon6-client ./cmd/argon6-client
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables python3 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/ /usr/local/bin/
+COPY tunnel-server/ubuntu/issuer-fault-proxy.py /usr/local/bin/issuer-fault-proxy.py
+ENTRYPOINT ["/usr/local/bin/argon6-client"]
