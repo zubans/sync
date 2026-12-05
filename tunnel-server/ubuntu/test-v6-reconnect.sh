@@ -64,7 +64,7 @@ for ((attempt=0;attempt<60;attempt++)); do
 done
 [[ -f "$test_dir/issued/trust.json" ]]
 docker exec "$client" ping -c 1 -W 5 1.1.1.1 >/dev/null
-printf 'PASS: CA outage preserves traffic and renewal retries resume\n' 
+printf 'PASS: CA outage preserves traffic and renewal retries resume\n'
 # Второй процесс и административный импорт не могут захватить состояние.
 if docker exec "$client" argon6-client -state /state -identity device.json -export-certificate /tmp/duplicate.json >/dev/null 2>&1; then
     echo 'FAIL: concurrent state writer accepted'; exit 1
@@ -87,7 +87,7 @@ wait_ready 4
 docker exec "$client" ip route replace default via "$original_gateway" dev eth0
 wait_ready 5
 docker exec "$client" ping -c 1 -W 5 1.1.1.1 >/dev/null
-printf 'PASS: physical default route changes recovered\n' 
+printf 'PASS: physical default route changes recovered\n'
 # Остановка пользователем освобождает маршруты и только собственные правила.
 docker stop --time 15 "$client" >/dev/null
 [[ $(docker inspect --format '{{.State.ExitCode}}' "$client") == 0 ]]
