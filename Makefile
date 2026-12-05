@@ -19,7 +19,7 @@ GOARCH     ?= $(shell $(GO) env GOARCH 2>/dev/null || uname -m | sed -e 's/^x86_
 CEP_BUILD_DIR     := $(CURDIR)/cep/build/$(GOOS)-$(GOARCH)
 CEP_GO_DEPS_STAMP := $(CURDIR)/cep/build/.go-modules.stamp
 CEP_GO_MOD_FILES  := $(wildcard cep/argon4/go.mod cep/argon4/go.sum)
-CEP_SOURCE_FILES  := $(wildcard cep/argon4/*.go cep/argon4/cmd/cep-cli/*.go cep/argon4/cmd/cep-argon4/*.go)
+CEP_SOURCE_FILES  := $(wildcard cep/argon4/*.go cep/argon4/cmd/cep-cli/*.go cep/argon4/cmd/cep-argon4/*.go cep/argon4/v6/*.go cep/argon4/cert/*.go)
 SING_BOX_VERSION  ?= 1.14.3
 XRAY_VERSION      ?= 26.3.27
 CEP_INSTALL_DEPS  ?= 1
@@ -358,7 +358,10 @@ $(CEP_BUILD_DIR)/cep-cli: $(CEP_SOURCE_FILES) $(CEP_GO_DEPS_STAMP) | $(CEP_BUILD
 	cd cep/argon4 && CGO_ENABLED=0 GOOS="$(GOOS)" GOARCH="$(GOARCH)" \
 		$(GO) build -trimpath -ldflags="-s -w" -o "$@" ./cmd/cep-cli
 
-vpn-cep-linux: $(CEP_BUILD_DIR)/cep-argon4 $(CEP_BUILD_DIR)/cep-cli ## Собрать клиент CEP для Linux (cep-argon4 + cep-cli)
+$(CEP_BUILD_DIR)/argon6-client: $(wildcard tunnel-server/cmd/argon6-client/*.go cep/argon4/v6/*.go cep/argon4/cert/*.go tunnel-server/internal/tunnel/*.go) tunnel-server/go.mod tunnel-server/go.sum cep/argon4/go.mod cep/argon4/go.sum | $(CEP_BUILD_DIR)
+	cd tunnel-server && CGO_ENABLED=0 GOOS="$(GOOS)" GOARCH="$(GOARCH)" $(GO) build -trimpath -o "$(abspath $(CEP_BUILD_DIR))/argon6-client" ./cmd/argon6-client
+
+vpn-cep-linux: $(CEP_BUILD_DIR)/cep-argon4 $(CEP_BUILD_DIR)/cep-cli $(CEP_BUILD_DIR)/argon6-client ## Собрать клиент CEP для Linux (cep-argon4 + cep-cli)
 	@test "$(GOOS)" = "linux" || { echo "Для Linux укажите GOOS=linux или запускайте на Linux"; exit 1; }
 	@echo "Готово: $(CEP_BUILD_DIR)"
 

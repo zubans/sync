@@ -97,7 +97,7 @@ func (e *Engine) spawn(hop int, tool string, args []string, stdin string, extraE
 
 func locateTool(tool string) (string, error) {
 	envNames := map[string]string{
-		"cep-argon4": "CEP_ARGON4", "openconnect": "CEP_OPENCONNECT",
+		"argon6-client": "CEP_ARGON6", "cep-argon4": "CEP_ARGON4", "openconnect": "CEP_OPENCONNECT",
 		"openvpn": "CEP_OPENVPN", "xray": "CEP_XRAY", "sing-box": "CEP_SING_BOX",
 	}
 	if envName := envNames[tool]; envName != "" {
@@ -105,7 +105,7 @@ func locateTool(tool string) (string, error) {
 			return path, nil
 		}
 	}
-	if tool == "cep-argon4" {
+	if tool == "cep-argon4" || tool == "argon6-client" {
 		if executable, err := os.Executable(); err == nil {
 			candidate := filepath.Join(filepath.Dir(executable), tool)
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {

@@ -33,6 +33,7 @@ cat > "${TEST_DIR}/build/cep-cli" <<'EOF'
 exit 0
 EOF
 cp "${TEST_DIR}/build/cep-cli" "${TEST_DIR}/build/cep-argon4"
+cp "${TEST_DIR}/build/cep-cli" "${TEST_DIR}/build/argon6-client"
 chmod +x "${TEST_DIR}/bin/"* "${TEST_DIR}/build/"*
 
 printf '%s\n' '{"profiles":[],"chains":[]}' > "${TEST_DIR}/etc/profiles.json"

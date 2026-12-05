@@ -1,0 +1,14 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.25 AS builder
+WORKDIR /src
+COPY cep/argon4 ./cep/argon4
+COPY tunnel-server ./tunnel-server
+WORKDIR /src/cep/argon4
+RUN CGO_ENABLED=0 go build -trimpath -o /out/cep-cli ./cmd/cep-cli
+WORKDIR /src/tunnel-server
+RUN CGO_ENABLED=0 go build -trimpath -o /out/argon6-client ./cmd/argon6-client
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables iputils-ping procps ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/ /usr/local/bin/
+ENTRYPOINT ["/usr/local/bin/cep-cli"]
