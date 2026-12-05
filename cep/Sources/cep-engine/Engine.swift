@@ -362,7 +362,7 @@ final class Engine {
         case .openvpn:
             let log = (try? String(contentsOf: dir.hopLog(i), encoding: .utf8)) ?? ""
             inner = RouteList.fromOpenVPN(log: log, config: hop.config)
-        case .argon4:
+        case .argon4, .argon6:
             inner = RouteList.fromArgon4(routes: argonRoutes[i] ?? [])
         default:
             break
@@ -414,6 +414,21 @@ final class Engine {
             return try startOpenVPN(i, hop, ip: ip, portOverride: portOverride, before: before)
         case .openconnect:
             return try startOpenConnect(i, hop, ip: ip, portOverride: portOverride, before: before)
+        case .argon6:
+            guard let socket = plan.argon6Socket, !socket.isEmpty else { throw EngineError("Брокер Secure Enclave недоступен") }
+            let readyFile = privateFile(i, "argon6-ready.json")
+            try? FileManager.default.removeItem(at: readyFile)
+            let config = privateFile(i, "argon6.json")
+            let port = try portOverride ?? Endpoint.resolvedPort(for: hop)
+            let data = try JSONSerialization.data(withJSONObject: ["Socket": socket, "KeyID": hop.id.uuidString,
+                "Server": "\(ip):\(port)", "Password": hop.password, "ReadyFile": readyFile.path])
+            try writeSecret(data, to: config)
+            try spawn(i, tool: .argon6Platform, ["-config", config.path])
+            let raw = try waitUntil(hop: i, "Argon v6 handshake", timeout: hopTimeout) { try? Data(contentsOf: readyFile) }
+            let value = try JSONSerialization.jsonObject(with: raw) as? [String: Any]
+            guard let iface = value?["interface"] as? String, let address = value?["address"] as? String else { throw EngineError("Неверный ответ Argon v6") }
+            argonRoutes[i] = ["0.0.0.0/0"]
+            return (iface, address)
         case .argon4:
             return try startArgon(i, hop, ip: ip, portOverride: portOverride, underlay: false)
         case .transit:

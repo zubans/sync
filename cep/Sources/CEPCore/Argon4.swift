@@ -134,6 +134,7 @@ public enum ArgonTransportProto {
         switch profile.proto {
         case .vless, .openconnect, .sstp:
             return "tcp"
+        case .argon6: return "tcp"
         case .hysteria2, .hysteria, .amneziawg, .argon4:
             return "udp"
         case .openvpn:

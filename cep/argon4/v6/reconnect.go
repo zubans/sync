@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cep/argon4/cert"
 	"context"
-	"crypto/elliptic"
 	"errors"
 	"math/rand/v2"
 	"time"
@@ -59,7 +58,7 @@ func ValidateClientState(p HandshakePolicy, d DeviceIdentity) error {
 	if e := p.Trust.VerifyLeaf(d.Certificate, cert.Client, time.Now()); e != nil {
 		return PermanentError{Err: e}
 	}
-	if d.Signer == nil || !bytes.Equal(elliptic.Marshal(elliptic.P256(), d.Signer.X, d.Signer.Y), d.Certificate.Public) || !bytes.Equal(d.Certificate.Scope, p.Node.ID[:]) {
+	if !matchesDeviceKey(d.Signer, d.Certificate.Public) || !bytes.Equal(d.Certificate.Scope, p.Node.ID[:]) {
 		return PermanentError{Err: ErrHandshake}
 	}
 	return nil

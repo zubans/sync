@@ -176,7 +176,7 @@ public enum MTUProbe {
 
     private static func defaultPort(for proto: VPNProtocol) -> Int {
         switch proto {
-        case .argon4, .transit, .amneziawg: return 51820
+        case .argon4, .argon6, .transit, .amneziawg: return 51820
         case .openvpn: return 1194
         default: return 443
         }

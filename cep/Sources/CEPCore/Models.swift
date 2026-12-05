@@ -8,6 +8,7 @@ public enum VPNProtocol: String, Codable, CaseIterable, Identifiable, Sendable {
     case openvpn
     case openconnect
     case argon4
+    case argon6
     case transit
     case sstp
 
@@ -22,6 +23,7 @@ public enum VPNProtocol: String, Codable, CaseIterable, Identifiable, Sendable {
         case .openvpn: "OpenVPN"
         case .openconnect: "OpenConnect"
         case .argon4: "Argon4"
+        case .argon6: "Argon v6"
         case .transit: "Транзитный шлюз"
         case .sstp: "SSTP"
         }
@@ -43,6 +45,7 @@ public enum VPNProtocol: String, Codable, CaseIterable, Identifiable, Sendable {
         case .openvpn: [.openvpn]
         case .openconnect: [.openconnect]
         case .argon4, .transit: [.cepArgon4]
+        case .argon6: [.argon6Platform]
         case .sstp: [.sstpc]
         }
     }
@@ -181,6 +184,7 @@ public struct Chain: Codable, Identifiable, Hashable, Sendable {
 
 /// Задание для движка: цепочка с развёрнутыми профилями.
 public struct Plan: Codable, Sendable {
+    public var argon6Socket: String? = nil
     public var chainName: String
     public var hops: [Profile]
     public var dns: [String]
@@ -203,13 +207,16 @@ public enum ChainValidation {
         }
         for (index, hop) in plan.hops.enumerated() {
             do {
+                if hop.proto == .argon6 && (index != plan.hops.count - 1 || hop.useArgon || !plan.blockIPv6) {
+                    throw ConfigError("Argon v6: только конечный узел, без обёртки, с блокировкой IPv6")
+                }
                 _ = try Endpoint.of(hop)
                 _ = try RouteList.parse(hop.routes)
-                if hop.proto == .argon4 && hop.password.isEmpty {
+                if (hop.proto == .argon4 || hop.proto == .argon6) && hop.password.isEmpty {
                     throw ConfigError("Argon4: не задан мастер-пароль")
                 }
                 if hop.useArgon {
-                    if hop.proto == .argon4 || hop.proto == .transit {
+                    if hop.proto == .argon4 || hop.proto == .argon6 || hop.proto == .transit {
                         throw ConfigError("Argon4-надстройка не нужна внутри профиля \(hop.proto.title)")
                     }
                     if hop.argonPassword.isEmpty {
@@ -233,7 +240,7 @@ public enum ChainValidation {
                             throw ConfigError("Слепой транзитный шлюз не поддерживает поведенческие профили Argon4")
                         }
                         let next = plan.hops[index + 1]
-                        if next.proto != .argon4 && !next.useArgon && next.proto != .transit {
+                        if next.proto != .argon4 && next.proto != .argon6 && !next.useArgon && next.proto != .transit {
                             throw ConfigError("Для транзитного шлюза без пароля следующий узел должен использовать Argon4")
                         }
                     } else if hop.argonBehaviorProfile == "video-call" {

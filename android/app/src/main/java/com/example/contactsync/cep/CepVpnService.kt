@@ -93,7 +93,7 @@ class CepVpnService : VpnService(), cepcore.Platform {
         val planJson = CepLogic.json.encodeToString(CepPlan.serializer(), plan)
         thread(name = "cep-start") {
             try {
-                val started = cepcore.Cepcore.start(planJson, filesDir.absolutePath, this)
+                val started = cepcore.Cepcore.startWithKeys(planJson, filesDir.absolutePath, this, Argon6DeviceKeys(this))
                 synchronized(this) {
                     // «Отключить» нажали, пока цепочка поднималась
                     if (stopping) {

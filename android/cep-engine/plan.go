@@ -60,6 +60,11 @@ func parsePlan(planJSON string) (*Plan, error) {
 	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
 		return nil, fmt.Errorf("не удалось прочитать задание: %w", err)
 	}
+	for i, hop := range plan.Hops {
+		if hop.Proto == "argon6" && (i != len(plan.Hops)-1 || hop.UseArgon || !plan.BlockIPv6) {
+			return nil, fmt.Errorf("Argon v6: только конечный узел, без обёртки, с блокировкой IPv6")
+		}
+	}
 	if len(plan.Hops) == 0 {
 		return nil, fmt.Errorf("в цепочке нет ни одного узла")
 	}
@@ -69,7 +74,7 @@ func parsePlan(planJSON string) (*Plan, error) {
 // Supported — поддерживается ли протокол на Android (пусто) или почему нет.
 func Supported(proto string) string {
 	switch proto {
-	case "vless", "hysteria2", "hysteria", "openconnect", "openvpn", "argon4", "transit":
+	case "vless", "hysteria2", "hysteria", "openconnect", "openvpn", "argon4", "argon6", "transit":
 		return ""
 	case "amneziawg":
 		return "AmneziaWG на Android пока не поддерживается"
@@ -133,7 +138,7 @@ func endpointHost(p *Profile) (string, error) {
 			return "", err
 		}
 		return ovpn.remoteHost, nil
-	case "argon4", "transit":
+	case "argon4", "argon6", "transit":
 		host, _, err := parseArgon4Server(p.Server)
 		return host, err
 	}
@@ -209,7 +214,7 @@ func Validate(planJSON string) string {
 				problems = append(problems, fmt.Sprintf("«%s»: транзитный шлюз не может быть последним узлом цепочки", hop.Name))
 			} else if strings.TrimSpace(hop.Password) == "" {
 				next := plan.Hops[i+1]
-				if next.Proto != "argon4" && !next.UseArgon && next.Proto != "transit" {
+				if next.Proto != "argon4" && next.Proto != "argon6" && !next.UseArgon && next.Proto != "transit" {
 					problems = append(problems, fmt.Sprintf("«%s»: слепой транзит без пароля поддерживает только следующий узел Argon4", hop.Name))
 				}
 			}
@@ -395,10 +400,13 @@ func hopTargetPortAndProto(hop *Profile) (port, proto string, err error) {
 			return "", "", err
 		}
 		return strconv.Itoa(ovpn.remotePort), ovpn.network, nil
-	case "argon4", "transit":
+	case "argon4", "argon6", "transit":
 		_, port, err := parseArgon4Server(hop.Server)
 		if err != nil {
 			return "", "", err
+		}
+		if hop.Proto == "argon6" {
+			return port, "tcp", nil
 		}
 		return port, "udp", nil
 	}
@@ -534,8 +542,8 @@ func buildConfig(plan *Plan, serverIPs []string) (map[string]any, error) {
 		if nestedUDPBudget > 0 && (finalPathCap == 0 || nestedUDPBudget < finalPathCap) {
 			finalPathCap = nestedUDPBudget
 		}
-		isEndpoint := opts["type"] == "openconnect" || opts["type"] == "openvpn-client" || opts["type"] == argon4Type
-		if opts["type"] == argon4Type && blindRelayAddr != "" {
+		isEndpoint := opts["type"] == "argon6" || opts["type"] == "openconnect" || opts["type"] == "openvpn-client" || opts["type"] == argon4Type
+		if (opts["type"] == argon4Type || opts["type"] == "argon6") && blindRelayAddr != "" {
 			opts["server"] = blindRelayAddr
 			blindRelayAddr = ""
 		}
@@ -606,6 +614,15 @@ func hopOptions(hop *Profile, tag, server string) (map[string]any, error) {
 		if opts, err = ovpn.options(hop, server); err != nil {
 			return nil, err
 		}
+	case "argon6":
+		_, port, err := parseArgon4Server(hop.Server)
+		if err != nil {
+			return nil, err
+		}
+		if hop.Password == "" || hop.ID == "" {
+			return nil, fmt.Errorf("Argon v6: нужны пароль и ID профиля")
+		}
+		opts = map[string]any{"type": "argon6", "server": net.JoinHostPort(server, port), "password": hop.Password, "key_id": hop.ID}
 	case "argon4":
 		var err error
 		if opts, err = argon4HopOptions(hop, server); err != nil {
@@ -825,7 +842,7 @@ func hopTargetAddress(hop *Profile) string {
 			}
 			return net.JoinHostPort(ovpn.remoteHost, port)
 		}
-	case "argon4", "transit":
+	case "argon4", "argon6", "transit":
 		if h, p, err := parseArgon4Server(hop.Server); err == nil && h != "" {
 			return net.JoinHostPort(h, p)
 		}

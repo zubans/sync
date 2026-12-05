@@ -24,6 +24,7 @@ func main() {
 	certificateFile := flag.String("certificate", "", "Файл прежнего сертификата для административного восстановления")
 	publish := flag.String("publish", "", "Каталог публичного bundle для изолированного CA")
 	previousRuntime := flag.String("previous-runtime", "", "Прежний runtime для подготовки безопасного отката узла")
+	requestFile := flag.String("request", "", "Подписанный запрос аппаратного устройства")
 	flag.Parse()
 	password := os.Getenv("ARGON_MASTER_PASSWORD")
 	if *dir == "" || password == "" {
@@ -111,6 +112,25 @@ func main() {
 		}
 		log.Print("сертификат восстановлен; закрытый ключ устройства не изменён")
 
+	case "enroll-client":
+		if *requestFile == "" || *output == "" {
+			log.Fatal("требуются -request и новый -output")
+		}
+		var request v6.EnrollmentRequest
+		if e := v6.ReadPrivateJSON(*requestFile, &request); e != nil {
+			log.Fatal(e)
+		}
+		authority, e := v6.LoadAuthority(filepath.Join(*dir, "intermediate.enc"), password)
+		if e != nil {
+			log.Fatal(e)
+		}
+		result, e := v6.IssueEnrollment(authority, bundle, request, filepath.Join(*dir, "enrollments"), time.Now())
+		if e != nil {
+			log.Fatal(e)
+		}
+		if e = v6.WritePrivateJSON(*output, result); e != nil {
+			log.Fatal(e)
+		}
 	case "issue-client":
 		if *output == "" {
 			log.Fatal("требуется -output")

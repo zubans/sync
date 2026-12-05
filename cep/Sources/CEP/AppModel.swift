@@ -21,6 +21,7 @@ final class AppModel: ObservableObject {
     let supportDir: URL
     let run: RunDirectory
     private var loaded = false
+    var argon6Broker: Argon6Broker?
     private var timer: Timer?
 
     private var storeURL: URL { supportDir.appendingPathComponent("profiles.json") }
@@ -36,6 +37,7 @@ final class AppModel: ObservableObject {
         run = RunDirectory(supportDir.appendingPathComponent("run", isDirectory: true))
         try? FileManager.default.createDirectory(at: run.url, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
+        do { argon6Broker = try Argon6Broker(directory: supportDir.appendingPathComponent("v6")) } catch { alert = error.localizedDescription }
         load()
         refreshStatus()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -173,7 +175,7 @@ final class AppModel: ObservableObject {
         if selection == .chain(id) { selection = .status }
     }
 
-    func plan(for chain: Chain) -> Plan { Plan(chain: chain, profiles: profiles) }
+    func plan(for chain: Chain) -> Plan { var result = Plan(chain: chain, profiles: profiles); result.argon6Socket = argon6Broker?.path; return result }
 
     func missingTools(for chain: Chain) -> [Tool] {
         let needed = plan(for: chain).hops.flatMap {

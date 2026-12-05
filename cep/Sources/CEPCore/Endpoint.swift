@@ -26,7 +26,7 @@ public struct Endpoint: Equatable, Sendable {
             return conf.endpoint
         case .openconnect, .sstp:
             return try parseHostPort(p.server)
-        case .argon4, .transit:
+        case .argon4, .argon6, .transit:
             return try argon4(p.server)
         }
     }
@@ -38,7 +38,7 @@ public struct Endpoint: Equatable, Sendable {
         switch p.proto {
         case .openconnect, .sstp: return 443
         case .openvpn: return 1194
-        case .argon4, .transit, .amneziawg: return 51820
+        case .argon4, .argon6, .transit, .amneziawg: return 51820
         case .vless, .hysteria2, .hysteria: return 443
         }
     }

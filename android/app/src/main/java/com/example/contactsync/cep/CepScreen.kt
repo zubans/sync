@@ -401,6 +401,11 @@ private fun ProfileEditor(model: CepViewModel, id: String, onClose: () -> Unit, 
                     item { Field("Пароль", p.password, secret = true) { save(p.copy(password = it)) } }
                 }
             }
+            proto == VpnProtocol.ARGON6 -> {
+                item { Field("Сервер", p.server, hint = "host:51820; без порта используется 51820") { save(p.copy(server = it.trim())) } }
+                item { Field("Мастер-пароль шлюза", p.password, secret = true) { save(p.copy(password = it)) } }
+                item { Text("TCP, только IPv4, последний узел цепочки. Удостоверение — сертификат устройства ниже.", style = MaterialTheme.typography.bodySmall) }
+            }
             proto == VpnProtocol.ARGON4 -> {
                 item { Field("Сервер", p.server, hint = "host:51820; без порта используется 51820") { save(p.copy(server = it.trim())) } }
                 item { Field("Мастер-пароль", p.password, secret = true) { save(p.copy(password = it)) } }
@@ -429,7 +434,10 @@ private fun ProfileEditor(model: CepViewModel, id: String, onClose: () -> Unit, 
                 item { LabeledSwitch("Не проверять сертификат", p.ignoreCertErrors) { save(p.copy(ignoreCertErrors = it)) } }
             }
         }
-        if (proto != VpnProtocol.ARGON4 && proto != VpnProtocol.TRANSIT && proto.unsupportedReason == null) {
+        if (proto == VpnProtocol.ARGON6) {
+            item { Argon6Enrollment(p.id) }
+        }
+        if (proto != VpnProtocol.ARGON4 && proto != VpnProtocol.ARGON6 && proto != VpnProtocol.TRANSIT && proto.unsupportedReason == null) {
             item {
                 LabeledSwitch("Шифровать через Argon4", p.useArgon) { save(p.copy(useArgon = it)) }
             }

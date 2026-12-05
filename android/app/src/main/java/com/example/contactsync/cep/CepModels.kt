@@ -13,6 +13,7 @@ enum class VpnProtocol(val raw: String, val title: String) {
     OPENVPN("openvpn", "OpenVPN"),
     OPENCONNECT("openconnect", "OpenConnect"),
     ARGON4("argon4", "Argon4"),
+    ARGON6("argon6", "Argon v6"),
     TRANSIT("transit", "Транзитный шлюз"),
     SSTP("sstp", "SSTP");
 

@@ -3,7 +3,6 @@ package v6
 import (
 	"bytes"
 	"crypto/ecdh"
-	"crypto/elliptic"
 	"crypto/mlkem"
 	"crypto/rand"
 	"os"
@@ -100,7 +99,7 @@ func InstallDeviceCertificate(path string, trust cert.Trust, next cert.Certifica
 	if e != nil {
 		return e
 	}
-	if !bytes.Equal(elliptic.Marshal(elliptic.P256(), device.Signer.X, device.Signer.Y), next.Public) {
+	if !matchesDeviceKey(device.Signer, next.Public) {
 		return ErrRenewal
 	}
 	d.Certificate = next

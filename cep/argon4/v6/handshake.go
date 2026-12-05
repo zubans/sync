@@ -2,6 +2,7 @@ package v6
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -33,7 +34,7 @@ type NodeIdentity struct {
 }
 type DeviceIdentity struct {
 	Certificate cert.Certificate
-	Signer      *ecdsa.PrivateKey
+	Signer      crypto.Signer
 }
 type HandshakePolicy struct {
 	Trust       cert.Trust
@@ -176,7 +177,7 @@ func ClientHandshake(conn net.Conn, p HandshakePolicy, device DeviceIdentity) (*
 	if e := p.Trust.VerifyLeaf(device.Certificate, cert.Client, time.Now()); e != nil {
 		return nil, e
 	}
-	if device.Signer == nil || !bytes.Equal(elliptic.Marshal(elliptic.P256(), device.Signer.X, device.Signer.Y), device.Certificate.Public) || !bytes.Equal(device.Certificate.Scope, p.Node.ID[:]) {
+	if !matchesDeviceKey(device.Signer, device.Certificate.Public) || !bytes.Equal(device.Certificate.Scope, p.Node.ID[:]) {
 		return nil, ErrHandshake
 	}
 	if e := conn.SetDeadline(time.Now().Add(15 * time.Second)); e != nil {
@@ -216,15 +217,12 @@ func ClientHandshake(conn net.Conn, p HandshakePolicy, device DeviceIdentity) (*
 		return nil, e
 	}
 	digest := proofDigest(prelude, static.Public, p.Node)
-	r, s, e := ecdsa.Sign(rand.Reader, device.Signer, digest[:])
+	sig, e := signDeviceProof(device.Signer, digest[:])
 	if e != nil {
 		return nil, e
 	}
 	payload := binary.BigEndian.AppendUint16(nil, uint16(len(cb)))
 	payload = append(payload, cb...)
-	sig := make([]byte, 64)
-	r.FillBytes(sig[:32])
-	s.FillBytes(sig[32:])
 	payload = append(payload, sig...)
 	msg, _, _, e := hs.WriteMessage(nil, payload)
 	if e != nil {

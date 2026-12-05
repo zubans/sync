@@ -54,7 +54,7 @@ func NewRenewalRequest(d DeviceIdentity, binding [32]byte, now time.Time) (Renew
 		return r, e
 	}
 	digest := renewalDigest(r)
-	sig, e := ecdsa.SignASN1(rand.Reader, d.Signer, digest[:])
+	sig, e := signDeviceDigest(d.Signer, digest[:])
 	r.Signature = sig
 	return r, e
 }

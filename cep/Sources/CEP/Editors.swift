@@ -48,6 +48,13 @@ struct ProfileEditor: View {
                     TextField("Группа (authgroup)", text: p.authGroup)
                 }
                 credentials(p, optional: false)
+            case .argon6:
+                Section("Шлюз Argon v6") {
+                    TextField("Адрес", text: p.server, prompt: Text("vpn.example.com:51820"))
+                    SecureField("Мастер-пароль шлюза", text: p.password)
+                    Text("TCP, только IPv4, последний узел цепочки. Удостоверение — сертификат устройства ниже.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             case .argon4:
                 Section("Сервер Argon4") {
                     TextField("Адрес", text: p.server, prompt: Text("vpn.example.com:51820"))
@@ -69,7 +76,8 @@ struct ProfileEditor: View {
                 }
                 credentials(p, optional: false)
             }
-            if p.wrappedValue.proto != .argon4 && p.wrappedValue.proto != .transit {
+            if p.wrappedValue.proto == .argon6 { Argon6EnrollmentView(profileID: profileID) }
+            if p.wrappedValue.proto != .argon4 && p.wrappedValue.proto != .argon6 && p.wrappedValue.proto != .transit {
                 Section {
                     Toggle("Шифровать подключение через Argon4", isOn: p.useArgon)
                     if p.wrappedValue.useArgon {

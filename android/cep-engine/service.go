@@ -42,10 +42,14 @@ type TunSettings struct {
 
 // Service — запущенная цепочка.
 type Service struct {
-	instance *box.Box
-	cancel   context.CancelFunc
-	platform *platform
-	closed   sync.Once
+	instance     *box.Box
+	cancel       context.CancelFunc
+	platform     *platform
+	closed       sync.Once
+	hardware     *hardwareContext
+	networkMu    sync.Mutex
+	networkName  string
+	networkIndex int32
 }
 
 // BuildConfig — конфиг sing-box для цепочки без разрешения адресов (для журнала и проверки).
@@ -67,6 +71,9 @@ func BuildConfig(planJSON string) (string, error) {
 // Вызывается до того, как VPN поднят: OpenTun придёт из sing-box во время старта.
 // workDir — каталог приложения: sing-box держит там свой кэш (у процесса Android текущий каталог — «/», только чтение).
 func Start(planJSON, workDir string, p Platform) (*Service, error) {
+	return startWithKeys(planJSON, workDir, p, nil)
+}
+func startWithKeys(planJSON, workDir string, p Platform, keys DeviceKeys) (*Service, error) {
 	if err := os.Chdir(workDir); err != nil {
 		return nil, fmt.Errorf("рабочий каталог %s: %w", workDir, err)
 	}
@@ -96,7 +103,8 @@ func Start(planJSON, workDir string, p Platform) (*Service, error) {
 	logf("конфиг sing-box:\n" + string(pretty))
 
 	raw, _ := json.Marshal(config)
-	ctx, cancel := context.WithCancel(engineContext(context.Background()))
+	hardware := &hardwareContext{keys: keys}
+	ctx, cancel := context.WithCancel(engineContext(withHardware(context.Background(), hardware)))
 	options, err := sjson.UnmarshalExtendedContext[option.Options](ctx, raw)
 	if err != nil {
 		cancel()
@@ -128,12 +136,20 @@ func Start(planJSON, workDir string, p Platform) (*Service, error) {
 		cancel()
 		return nil, err
 	}
-	return &Service{instance: instance, cancel: cancel, platform: pl}, nil
+	return &Service{instance: instance, cancel: cancel, platform: pl, hardware: hardware}, nil
 }
 
 // UpdateDefaultInterface — Kotlin сообщает о смене сети (Wi-Fi ↔ мобильная); index -1 — сети нет.
 func (s *Service) UpdateDefaultInterface(name string, index int32) {
 	s.platform.updateDefaultInterface(name, int(index))
+	s.networkMu.Lock()
+	changed := s.networkName != name || s.networkIndex != index
+	s.networkName = name
+	s.networkIndex = index
+	s.networkMu.Unlock()
+	if changed && s.hardware != nil {
+		s.hardware.changed()
+	}
 }
 
 func (s *Service) Close() {
