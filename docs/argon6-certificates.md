@@ -101,7 +101,7 @@ cep-ca -action rotate-node -state CA_STATE -output NEXT_RUNTIME
 4. Пересоздать контейнеры с `up -d --force-recreate`: bind mount старого каталога сам не переключается. Перезапустить клиентов, проверить `-renew-only` и ICMP через TUN/NAT.
 5. При сбое подготовить `cep-ca -action rollback-node -state CA_STATE -previous-runtime PREVIOUS_RUNTIME -output ROLLBACK_RUNTIME`: прежний ключ получает новый сертификат с актуальным CRL. Согласованно установить подготовленный bundle и runtime, пересоздать контейнеры. Копировать старый снимок доверия нельзя. Откат разрешён только для действующего, неотозванного и нескомпрометированного прежнего ключа. Подробности и стенд: [argon6-lifecycle-stand.md](argon6-lifecycle-stand.md).
 
-Автоматическая ротация промежуточного/корневого CA и мобильные хранилища ключей этим изменением не добавляются.
+Продление и ротация промежуточного/корневого CA, резервные копии, мониторинг и согласованное переключение runtime — в [argon6-pki-operations.md](argon6-pki-operations.md). Аппаратные ключи Android/macOS — в [argon6-platforms.md](argon6-platforms.md).
 
 ## Проверки
 

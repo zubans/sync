@@ -288,6 +288,7 @@ vpn-argon6-test: ## Проверить сертификаты, эпохи и Lin
 	cd cep/argon4 && go vet ./cert ./v6 ./cmd/cep-ca ./cmd/cep-ca-server ./cmd/argon6-lab ./cmd/argon6-fixture
 	cd tunnel-server && go test -race ./cmd/argon6-gateway ./cmd/argon6-client
 	cd tunnel-server && go vet ./cmd/argon6-gateway ./cmd/argon6-client
+	bash -n tunnel-server/ubuntu/refresh-argon6-crl.sh tunnel-server/ubuntu/backup-argon6-pki.sh tunnel-server/ubuntu/check-argon6-pki.sh
 
 vpn-argon6-lab: ## Проверить экспериментальный слой v6 по UDP на loopback (без VPN/сертификатов)
 	cd cep/argon4 && go run ./cmd/argon6-lab selftest

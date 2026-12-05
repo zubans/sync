@@ -89,7 +89,7 @@ func InstallDeviceCertificate(path string, trust cert.Trust, next cert.Certifica
 	if e := ReadPrivateJSON(path, &d); e != nil {
 		return e
 	}
-	if !sameSubject(next, d.Certificate) || next.NotAfter <= d.Certificate.NotAfter {
+	if !acceptsReplacement(d.Certificate, next, true) {
 		return ErrRenewal
 	}
 	if e := trust.VerifyLeaf(next, cert.Client, now); e != nil {

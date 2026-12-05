@@ -237,6 +237,27 @@ func fmtID(id [16]byte) string {
 	}
 	return string(b)
 }
+
+// sameDevice — то же удостоверение, возможно переподписанное новым промежуточным CA.
+func sameDevice(a, b cert.Certificate) bool {
+	return a.ID == b.ID && a.Kind == b.Kind && a.Roles == b.Roles && bytes.Equal(a.Public, b.Public) && bytes.Equal(a.Scope, b.Scope)
+}
+
+// acceptsReplacement: при том же CA срок не уменьшается (строже — strict);
+// после ротации промежуточного CA сертификат переподписан с прежним сроком.
+func acceptsReplacement(old, next cert.Certificate, strict bool) bool {
+	if !sameDevice(old, next) {
+		return false
+	}
+	if old.Issuer != next.Issuer {
+		return true
+	}
+	if strict {
+		return next.NotAfter > old.NotAfter
+	}
+	return next.NotAfter >= old.NotAfter
+}
+
 func sameSubject(a, b cert.Certificate) bool {
 	return a.ID == b.ID && a.Kind == b.Kind && a.Roles == b.Roles && a.Issuer == b.Issuer && bytes.Equal(a.Public, b.Public) && bytes.Equal(a.Scope, b.Scope)
 }

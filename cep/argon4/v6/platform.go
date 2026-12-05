@@ -102,7 +102,7 @@ func ImportPlatformState(p DevicePlatform, keyID string, raw []byte) error {
 	}
 	old, err := LoadPlatformState(p, keyID)
 	if err == nil {
-		if old.Bundle.Trust.Root.ID != next.Bundle.Trust.Root.ID || !bytes.Equal(old.Bundle.Trust.Root.Public, next.Bundle.Trust.Root.Public) || old.Bundle.Node.ID != next.Bundle.Node.ID || old.Bundle.Node.Roles != next.Bundle.Node.Roles || next.Bundle.Trust.CRL.NotBefore < old.Bundle.Trust.CRL.NotBefore || next.Bundle.Node.NotAfter < old.Bundle.Node.NotAfter || !sameSubject(old.Certificate, next.Certificate) || next.Certificate.NotAfter < old.Certificate.NotAfter {
+		if old.Bundle.Trust.Root.ID != next.Bundle.Trust.Root.ID || !bytes.Equal(old.Bundle.Trust.Root.Public, next.Bundle.Trust.Root.Public) || old.Bundle.Node.ID != next.Bundle.Node.ID || old.Bundle.Node.Roles != next.Bundle.Node.Roles || next.Bundle.Trust.CRL.NotBefore < old.Bundle.Trust.CRL.NotBefore || next.Bundle.Node.NotAfter < old.Bundle.Node.NotAfter || !acceptsReplacement(old.Certificate, next.Certificate, false) {
 			return ErrRenewal
 		}
 	} else {
