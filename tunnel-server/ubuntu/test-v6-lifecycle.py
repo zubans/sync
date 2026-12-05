@@ -223,11 +223,13 @@ def main() -> None:
     args = parser.parse_args()
     os.umask(0o077)
     stand = Stand(args)
+    completed = False
     try:
         stand.prepare()
         stand.test()
+        completed = True
     finally:
-        Path(args.report).write_text(json.dumps({'image': args.image, 'endpoint': args.endpoint,
+        Path(args.report).write_text(json.dumps({'image': args.image, 'endpoint': args.endpoint, 'completed': completed,
                                     'results': stand.results}, indent=2, ensure_ascii=False) + '\n')
         stand.close()
 

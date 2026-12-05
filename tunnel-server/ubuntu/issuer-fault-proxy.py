@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Стендовый Unix-прокси: теряет ответ только после успешной фиксации CA."""
+from contextlib import closing
 import http.client
 import http.server
 import json
@@ -29,7 +30,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         body = self.rfile.read(length)
         try:
-            with UnixConnection('issuer', timeout=8) as conn:
+            with closing(UnixConnection('issuer', timeout=8)) as conn:
                 conn.request('POST', '/renew', body, {'Content-Type': 'application/json'})
                 response = conn.getresponse()
                 data = response.read(65536)
