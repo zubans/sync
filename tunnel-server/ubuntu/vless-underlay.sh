@@ -26,7 +26,7 @@ for ((attempt=0; attempt<60; attempt++)); do
     sleep 1
 done
 [[ "$ready" == 1 ]] || exit 1
-socat TCP-LISTEN:51821,bind=0.0.0.0,reuseaddr,fork TCP:94.103.9.172:51820,connect-timeout=15 &
+socat TCP-LISTEN:51821,bind=0.0.0.0,reuseaddr,fork TCP:94.103.9.172:"${ARGON_TARGET_PORT:-51820}",connect-timeout=15 &
 relay_pid=$!
 wait -n "$cep_pid" "$relay_pid"
 exit 1
