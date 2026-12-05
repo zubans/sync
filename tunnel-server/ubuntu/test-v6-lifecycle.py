@@ -236,10 +236,11 @@ class Stand:
         self.result('откат узла: прежний ключ с новым сертификатом, текущие отзывы сохранены')
 
     def network_recovery(self) -> None:
-        # Только TCP relay на адресе Docker bridge. Маршруты хоста не меняются.
+        # Unix relay не зависит от INPUT firewall хоста; TCP-вход только в namespace клиента.
         host, port = self.args.endpoint.rsplit(':', 1)
         target = (host, int(port))
-        bridge = json.loads(self.docker('network', 'inspect', 'bridge').stdout)[0]['IPAM']['Config'][0]['Gateway']
+        relay_dir = self.work / 'relay'
+        relay_dir.mkdir(mode=0o700)
 
         class Relay(socketserver.BaseRequestHandler):
             def handle(self) -> None:
@@ -254,17 +255,20 @@ class Stand:
                                 return
                             (upstream if source is self.request else self.request).sendall(data)
 
-        class Server(socketserver.ThreadingTCPServer):
+        class Server(socketserver.ThreadingUnixStreamServer):
             daemon_threads = True
 
-        self.relay = Server((bridge, 0), Relay)
+        self.relay = Server(str(relay_dir / 'upstream.sock'), Relay)
         thread = threading.Thread(target=self.relay.serve_forever, daemon=True)
         thread.start()
-        endpoint = f'{bridge}:{self.relay.server_address[1]}'
+        endpoint = '127.0.0.1:52824'
         client = self.start('persistent', 'argon6-client', ['--cap-add', 'NET_ADMIN', '--device', '/dev/net/tun',
                             '-v', f'{self.work / "renew"}:/state'],
                             ['-state', '/state', '-identity', 'device.json', '-server', endpoint,
                              '-route', '1.1.1.1/32', '-tun', 'a6test'])
+        self.start('persistent-relay', 'python3', ['--network', f'container:{client}',
+                   '-v', f'{relay_dir}:/relay',
+                   '-v', f'{Path(__file__).resolve().with_name("stand-stream-relay.py")}:/relay.py:ro'], ['/relay.py'])
         def ready(count: int) -> None:
             wait_for(lambda: self.docker('logs', client).stdout.count('v6 client ready') >= count)
         ready(1)
