@@ -64,6 +64,7 @@ func (e *Engine) spawn(hop int, tool string, args []string, stdin string, extraE
 	}
 	_, _ = fmt.Fprintf(file, "\n=== %s %s ===\n", tool, time.Now().Format(time.RFC3339))
 	command := exec.Command(path, args...)
+	protectChild(command)
 	command.Dir = e.runDir
 	command.Stdout = file
 	command.Stderr = file

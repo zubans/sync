@@ -35,9 +35,12 @@ packages=()
 command -v go >/dev/null 2>&1 || packages+=(golang-go)
 command -v ip >/dev/null 2>&1 || packages+=(iproute2)
 if [[ "$PROXY_ONLY" != "1" ]]; then
+    if ! command -v iptables >/dev/null 2>&1 || ! command -v ip6tables >/dev/null 2>&1 || ! command -v iptables-restore >/dev/null 2>&1 || ! command -v ip6tables-restore >/dev/null 2>&1; then
+        packages+=(iptables)
+    fi
     command -v openconnect >/dev/null 2>&1 || packages+=(openconnect)
     command -v openvpn >/dev/null 2>&1 || packages+=(openvpn)
-    command -v resolvectl >/dev/null 2>&1 || packages+=(systemd)
+    command -v resolvectl >/dev/null 2>&1 || packages+=(systemd-resolved)
 fi
 if ! command -v xray >/dev/null 2>&1 || [[ "${UPDATE_TOOLS}" == "1" ]]; then
     command -v curl >/dev/null 2>&1 || packages+=(curl)
@@ -112,7 +115,7 @@ fi
 
 tools=(ip sing-box xray)
 if [[ "$PROXY_ONLY" != "1" ]]; then
-    tools+=(resolvectl openconnect openvpn)
+    tools+=(resolvectl openconnect openvpn iptables ip6tables iptables-restore ip6tables-restore)
 fi
 for tool in "${tools[@]}"; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
