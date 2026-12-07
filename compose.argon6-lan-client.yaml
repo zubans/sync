@@ -1,0 +1,21 @@
+services:
+  lan-client:
+    build:
+      context: .
+      dockerfile: tunnel-server/Dockerfile.v6-lan-client
+    image: sync-argon6-lan-client:${ARGON6_REVISION:?Set ARGON6_REVISION to the Git commit}
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    environment:
+      CEP_PROFILES: /config/profiles.json
+      CEP_CHAIN: ${CEP_CHAIN:-lan-bridge}
+      LAN_SUBNETS: ${LAN_SUBNETS:-192.168.1.0/24}
+    volumes:
+      - ${ARGON6_CLIENT_CONFIG_DIR:?Set ARGON6_CLIENT_CONFIG_DIR}/profiles.json:/config/profiles.json:ro
+      - ${ARGON6_CLIENT_STATE_DIR:?Set ARGON6_CLIENT_STATE_DIR}:/var/lib/cep-client
+    tmpfs:
+      - /run/cep-lan:mode=0700
+    stop_grace_period: 20s
