@@ -46,6 +46,7 @@ BACKUP = $(COMPOSE) --profile backup run --rm -T $(if $(FROM),-e BACKUP_FROM=$(F
 	vpn-cep-linux vpn-cep-linux-test vpn-cep-linux-inst vpn-cep-linux-cfg \
 	vpn-cep-linux-start vpn-cep-linux-stop vpn-cep-linux-restart vpn-cep-linux-stat vpn-cep-linux-logs \
 	vpn-cep-mac-deps vpn-cep-mac-build vpn-cep-mac-dmg vpn-cep-mac-test \
+	mac-recorder-build mac-recorder-test mac-recorder-install \
 	vpn-android-engine vpn-legacy-argon-apk vpn-legacy-argon-inst \
 	apk install-apk reverse apk-cleanup release deploy \
 	news articles translate translate-requested analyze embedding-compare storyline-tune \
@@ -403,6 +404,16 @@ vpn-cep-mac-dmg: ## Собрать DMG-образ ContactSyncCEP для macOS
 vpn-cep-mac-test: ## Запустить Swift-тесты macOS-клиента CEP и Go-тесты Argon4
 	cd cep && swift test
 	cd cep/argon4 && $(GO) test ./...
+
+mac-recorder-build: ## Собрать macOS-приложение SyncRecorder для записи созвонов
+	mac-recorder/scripts/build-app.sh
+
+mac-recorder-test: ## Тесты модуля записи созвонов на macOS
+	cd mac-recorder && swift test
+
+mac-recorder-install: mac-recorder-build ## Собрать и установить «пИсалку» в /Applications
+	rm -rf /Applications/пИсалка.app
+	cp -R mac-recorder/build/пИсалка.app /Applications/
 
 vpn-android-engine: ## Пересобрать Go/gomobile-движок CEP для Android (cepcore.aar)
 	android/cep-engine/build.sh
